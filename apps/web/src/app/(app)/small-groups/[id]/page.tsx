@@ -12,7 +12,7 @@ import {
   updateSmallGroupNote,
   deleteSmallGroupNote,
 } from '@bible-notes/pocketbase-client'
-import { smallGroupNoteSchema } from '@bible-notes/shared'
+import { smallGroupNoteSchema, toDateInputValue } from '@bible-notes/shared'
 import VerseContent from '@/components/verse/verse-content'
 import RichTextEditor from '@/components/content/rich-text-editor'
 import DeleteDialog from '@/components/delete-dialog'
@@ -59,7 +59,7 @@ export default function SmallGroupDetailPage() {
     resolver: zodResolver(smallGroupNoteSchema),
     values: note
       ? {
-          date: note.date,
+          date: toDateInputValue(note.date),
           topic: note.topic,
           attendees: note.attendees,
           content: note.content,
@@ -92,7 +92,7 @@ export default function SmallGroupDetailPage() {
     setIsEditing(false)
     if (note) {
       reset({
-        date: note.date,
+        date: toDateInputValue(note.date),
         topic: note.topic,
         attendees: note.attendees,
         content: note.content,

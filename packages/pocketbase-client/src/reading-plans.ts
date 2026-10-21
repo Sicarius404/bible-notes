@@ -65,13 +65,14 @@ export async function markDayComplete(
   dayNumber: number
 ): Promise<ReadingPlanProgress> {
   const pb = getPocketBase()
+  const userId = pb.authStore.record?.id
+  const userClause = userId ? ` && user_id = '${escapeFilterValue(userId)}'` : ''
+  const progressFilter = `plan_id = '${escapeFilterValue(planId)}' && day_number = ${dayNumber}${userClause}`
 
-  // Check if progress record exists
+  // Check if progress record exists (scoped to the current user)
   let existing: ReadingPlanProgress | null = null
   try {
-    const result = await pb.collection(PROGRESS_COLLECTION).getFirstListItem(
-      `plan_id = '${escapeFilterValue(planId)}' && day_number = ${dayNumber}`
-    )
+    const result = await pb.collection(PROGRESS_COLLECTION).getFirstListItem(progressFilter)
     existing = result as unknown as ReadingPlanProgress
   } catch {
     // No existing record
@@ -104,9 +105,7 @@ export async function markDayComplete(
       error?.response?.message?.includes('unique') ||
       error?.message?.includes('unique')
     ) {
-      const result = await pb.collection(PROGRESS_COLLECTION).getFirstListItem(
-        `plan_id = '${escapeFilterValue(planId)}' && day_number = ${dayNumber}`
-      )
+      const result = await pb.collection(PROGRESS_COLLECTION).getFirstListItem(progressFilter)
       const existing = result as unknown as ReadingPlanProgress
       const record = await pb.collection(PROGRESS_COLLECTION).update(existing.id, {
         completed: false,

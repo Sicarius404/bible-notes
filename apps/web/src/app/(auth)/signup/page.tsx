@@ -39,9 +39,10 @@ export default function SignupPage() {
       router.push('/')
       router.refresh()
     } catch (err: unknown) {
+      // Log the real error for debugging, but show a generic message so we never
+      // reveal whether an email is already registered (user enumeration).
       console.error('Signup error:', err)
-      const e = err as { message?: string; response?: { message?: string } } | null
-      setError(e?.message || e?.response?.message || 'Failed to create account. Email may already be in use.')
+      setError('Could not create your account. Please check your details and try again.')
     } finally {
       setIsLoading(false)
     }
@@ -56,7 +57,7 @@ export default function SignupPage() {
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="text-sm text-destructive bg-destructive/10 p-3 rounded-md">
+            <div role="alert" className="text-sm text-destructive bg-destructive/10 p-3 rounded-md">
               {error}
             </div>
           )}

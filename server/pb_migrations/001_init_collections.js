@@ -389,7 +389,18 @@ migrate((app) => {
   })
   app.save(revelations)
 }, (app) => {
-  // Down: delete in reverse dependency order
+  // Down: destructive — deletes all six data collections.
+  //
+  // Requires an explicit opt-in so an accidental `migrate down` cannot wipe data.
+  if ($os.getenv("PB_ALLOW_DESTRUCTIVE_DOWN") !== "true") {
+    throw new Error(
+      "Refusing to run the destructive down migration 001_init_collections " +
+        "(it deletes all data collections). " +
+        "Set PB_ALLOW_DESTRUCTIVE_DOWN=true to proceed."
+    )
+  }
+
+  // Delete in reverse dependency order
   const collections = [
     "revelations",
     "reading_plan_progress",

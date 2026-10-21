@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { exportAllData, importData } from '@bible-notes/pocketbase-client'
 import type { ExportData, ImportResult } from '@bible-notes/pocketbase-client'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,7 @@ import { Download, Upload, CheckCircle2, AlertCircle } from 'lucide-react'
 export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
+  const queryClient = useQueryClient()
 
   const exportMutation = useMutation({
     mutationFn: exportAllData,
@@ -34,6 +35,9 @@ export default function SettingsPage() {
     mutationFn: importData,
     onSuccess: (result) => {
       setImportResult(result)
+      // Imported records must show up immediately; without this the lists stay
+      // stale for the 5-minute query staleTime.
+      queryClient.invalidateQueries()
     },
   })
 

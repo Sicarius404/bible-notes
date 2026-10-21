@@ -161,7 +161,7 @@ export default function BibleNotePage({ params }: { params: Promise<{ id: string
     // Restore the persisted record so unsaved changes are fully discarded.
     reset({
       title: note.title,
-      date: note.date,
+      date: toDateInputValue(note.date),
       content: note.content,
     })
     setVerseRefs(note.verse_refs || [])
@@ -218,7 +218,7 @@ export default function BibleNotePage({ params }: { params: Promise<{ id: string
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <Link href="/bible-notes">
-            <Button variant="ghost" size="icon">
+            <Button variant="ghost" size="icon" aria-label="Back to notes">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>

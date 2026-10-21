@@ -8,7 +8,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { getSermon, updateSermon, deleteSermon } from '@bible-notes/pocketbase-client'
-import { SERVICE_TYPES, SERVICE_TYPE_LABELS, sermonSchema } from '@bible-notes/shared'
+import { SERVICE_TYPES, SERVICE_TYPE_LABELS, sermonSchema, toDateInputValue } from '@bible-notes/shared'
 import RichTextEditor from '@/components/content/rich-text-editor'
 import DeleteDialog from '@/components/delete-dialog'
 import HtmlContent from '@/components/content/html-content'
@@ -81,7 +81,7 @@ export default function SermonDetailPage() {
   const handleEdit = useCallback(() => {
     if (sermon) {
       reset({
-        date: sermon.date,
+        date: toDateInputValue(sermon.date),
         title: sermon.title,
         pastor: sermon.pastor,
         campus: sermon.campus,
@@ -96,7 +96,7 @@ export default function SermonDetailPage() {
     setIsEditing(false)
     if (sermon) {
       reset({
-        date: sermon.date,
+        date: toDateInputValue(sermon.date),
         title: sermon.title,
         pastor: sermon.pastor,
         campus: sermon.campus,
@@ -121,7 +121,12 @@ export default function SermonDetailPage() {
     return (
       <div className="space-y-6">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => router.push('/sermons')}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Back to sermons"
+            onClick={() => router.push('/sermons')}
+          >
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <h2 className="text-2xl font-semibold">Loading...</h2>
@@ -134,7 +139,12 @@ export default function SermonDetailPage() {
     return (
       <div className="space-y-6">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => router.push('/sermons')}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Back to sermons"
+            onClick={() => router.push('/sermons')}
+          >
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <h2 className="text-2xl font-semibold">Sermon not found</h2>
@@ -151,7 +161,12 @@ export default function SermonDetailPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => router.push('/sermons')}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Back to sermons"
+            onClick={() => router.push('/sermons')}
+          >
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>

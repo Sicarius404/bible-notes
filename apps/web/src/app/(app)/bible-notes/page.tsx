@@ -8,9 +8,18 @@ import { listBibleNotes, deleteBibleNote } from '@bible-notes/pocketbase-client'
 import { getContentPreview, type BibleNote } from '@bible-notes/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { Search, Plus, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Trash2, BookOpen } from 'lucide-react'
+import { Card, CardContent } from '@/components/ui/card'
+import { badgeVariants } from '@/components/ui/badge'
+import {
+  Search,
+  Plus,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Trash2,
+  BookOpen,
+} from 'lucide-react'
 import { useDebounce } from '@/hooks/use-debounce'
 import MobileSearchBar from '@/components/navigation/mobile-search-bar'
 import DeleteDialog from '@/components/delete-dialog'
@@ -31,21 +40,32 @@ export default function BibleNotesPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const debouncedSearch = useDebounce(search, 300)
+  const debouncedVerseRef = useDebounce(verseRef, 300)
 
   const toggleExpand = useCallback((id: string) => {
     setExpandedId((prev) => (prev === id ? null : id))
   }, [])
 
   const { data, isLoading } = useQuery({
-    queryKey: ['bible-notes', { page, verse_ref: verseRef || undefined, date_from: dateFrom || undefined, date_to: dateTo || undefined, search: debouncedSearch || undefined }],
-    queryFn: () => listBibleNotes({
-      page,
-      per_page: 10,
-      verse_ref: verseRef || undefined,
-      date_from: dateFrom || undefined,
-      date_to: dateTo || undefined,
-      search: debouncedSearch || undefined,
-    }),
+    queryKey: [
+      'bible-notes',
+      {
+        page,
+        verse_ref: debouncedVerseRef || undefined,
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
+        search: debouncedSearch || undefined,
+      },
+    ],
+    queryFn: () =>
+      listBibleNotes({
+        page,
+        per_page: 10,
+        verse_ref: debouncedVerseRef || undefined,
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
+        search: debouncedSearch || undefined,
+      }),
   })
 
   const queryClient = useQueryClient()
@@ -109,45 +129,45 @@ export default function BibleNotesPage() {
       {/* Filters */}
       <div className="hidden md:block">
         <Card>
-        <CardContent className="p-4">
-          <form onSubmit={handleSearch} className="grid grid-cols-1 md:grid-cols-4 gap-3">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search verse refs..."
-                value={verseRef}
-                onChange={(e) => setVerseRef(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <div>
-              <Input
-                type="date"
-                placeholder="From date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-              />
-            </div>
-            <div>
-              <Input
-                type="date"
-                placeholder="To date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-              />
-            </div>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search content..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+          <CardContent className="p-4">
+            <form onSubmit={handleSearch} className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search verse refs..."
+                  value={verseRef}
+                  onChange={(e) => setVerseRef(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+              <div>
+                <Input
+                  type="date"
+                  placeholder="From date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                />
+              </div>
+              <div>
+                <Input
+                  type="date"
+                  placeholder="To date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                />
+              </div>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search content..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+            </form>
+          </CardContent>
+        </Card>
       </div>
 
       {/* Notes List */}
@@ -203,48 +223,57 @@ export default function BibleNotesPage() {
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
-                <Card
-                  className="hover:border-primary/50 hover:shadow-lg transition-all duration-300 cursor-pointer bg-card/60 backdrop-blur-sm"
-                  onClick={() => toggleExpand(note.id)}
-                >
-                <CardContent className="p-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-semibold text-base truncate">
-                        {note.title || 'Untitled Note'}
-                      </h3>
-                      <div className="flex flex-wrap items-center gap-2 mt-1">
-                        {note.verse_refs.map((ref) => (
-                          <Badge key={ref} variant="secondary">
-                            {ref}
-                          </Badge>
-                        ))}
-                        <span className="text-xs text-muted-foreground">
-                          {format(parseISO(note.date), 'MMM d, yyyy')}
+                <Card className="bg-card/60 backdrop-blur-sm transition-all duration-300 hover:border-primary/50 hover:shadow-lg">
+                  <CardContent className="p-4">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-label={`${isExpanded ? 'Collapse' : 'Expand'} note ${note.title || 'Untitled Note'}`}
+                      className="w-full rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                      onClick={() => toggleExpand(note.id)}
+                    >
+                      <span className="flex items-center justify-between">
+                        <span className="flex-1 min-w-0">
+                          <span className="block font-semibold text-base truncate">
+                            {note.title || 'Untitled Note'}
+                          </span>
+                          <span className="flex flex-wrap items-center gap-2 mt-1">
+                            {note.verse_refs.map((ref) => (
+                              <span key={ref} className={badgeVariants({ variant: 'secondary' })}>
+                                {ref}
+                              </span>
+                            ))}
+                            <span className="text-xs text-muted-foreground">
+                              {format(parseISO(note.date), 'MMM d, yyyy')}
+                            </span>
+                          </span>
                         </span>
-                      </div>
-                    </div>
-                    {isExpanded ? (
-                      <ChevronUp className="h-5 w-5 text-muted-foreground shrink-0 ml-2" />
-                    ) : (
-                      <ChevronDown className="h-5 w-5 text-muted-foreground shrink-0 ml-2" />
-                    )}
-                  </div>
-                  {isExpanded && (
-                    <div className="mt-4 space-y-3 pt-4 border-t border-border/50">
-                      <p className="text-sm text-muted-foreground line-clamp-4">
-                        {getContentPreview(note.content, 260) || 'No content'}
-                      </p>
-                      <Link href={`/bible-notes/${note.id}`} onClick={(e) => e.stopPropagation()}>
-                        <Button variant="outline" size="sm" className="w-full sm:w-auto">
-                          View Full Note
+                        {isExpanded ? (
+                          <ChevronUp
+                            aria-hidden="true"
+                            className="h-5 w-5 text-muted-foreground shrink-0 ml-2"
+                          />
+                        ) : (
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="h-5 w-5 text-muted-foreground shrink-0 ml-2"
+                          />
+                        )}
+                      </span>
+                    </button>
+                    {isExpanded && (
+                      <div className="mt-4 space-y-3 pt-4 border-t border-border/50">
+                        <p className="text-sm text-muted-foreground line-clamp-4">
+                          {getContentPreview(note.content, 260) || 'No content'}
+                        </p>
+                        <Button asChild variant="outline" size="sm" className="w-full sm:w-auto">
+                          <Link href={`/bible-notes/${note.id}`}>View Full Note</Link>
                         </Button>
-                      </Link>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
             )
           })}
         </div>

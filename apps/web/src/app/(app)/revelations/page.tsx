@@ -253,7 +253,7 @@ export default function RevelationsPage() {
                         type="button"
                         size="sm"
                         onClick={() => saveEdit(revelation.id)}
-                        disabled={updateMutation.isPending || !editContent.trim()}
+                        disabled={updateMutation.isPending || !stripHtml(editContent).trim()}
                       >
                         <Check className="h-4 w-4 mr-1" />
                         Save

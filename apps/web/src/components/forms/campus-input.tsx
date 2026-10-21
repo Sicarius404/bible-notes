@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getAllCampuses } from '@bible-notes/pocketbase-client'
 import { Input } from '@/components/ui/input'
@@ -27,6 +27,7 @@ export function CampusInput({ value, onChange, placeholder = 'Campus', className
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const listboxId = useId()
 
   const { data: campuses } = useQuery({
     queryKey: ['campuses'],
@@ -122,13 +123,23 @@ export function CampusInput({ value, onChange, placeholder = 'Campus', className
         onBlur={handleBlur}
         placeholder={placeholder}
         autoComplete="off"
+        role="combobox"
+        aria-expanded={open && filteredCampuses.length > 0}
+        aria-controls={listboxId}
+        aria-autocomplete="list"
+        aria-activedescendant={
+          highlightedIndex >= 0 ? `${listboxId}-option-${highlightedIndex}` : undefined
+        }
       />
       {open && filteredCampuses.length > 0 && (
         <div className="absolute z-50 mt-1 w-full rounded-md border bg-card shadow-lg max-h-60 overflow-auto">
-          <div ref={listRef}>
+          <div ref={listRef} id={listboxId} role="listbox">
             {filteredCampuses.map((campus, index) => (
               <div
                 key={campus}
+                id={`${listboxId}-option-${index}`}
+                role="option"
+                aria-selected={index === highlightedIndex}
                 onMouseDown={(e) => {
                   e.preventDefault()
                   selectCampus(campus)

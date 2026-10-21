@@ -4,10 +4,12 @@ import { Suspense } from 'react'
 import { useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+import { Loader2 } from 'lucide-react'
 import { useAuth } from '@/components/providers/pocketbase-provider'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
+import { safeRedirectPath } from '@/lib/safe-redirect'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 
 function LoginForm() {
@@ -18,17 +20,28 @@ function LoginForm() {
   const { login } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const redirect = searchParams.get('redirect') || '/'
+  const redirect = safeRedirectPath(searchParams.get('redirect'))
+
+  // Keep the button in its loading state long enough to be seen, even when the
+  // auth request to PocketBase resolves in a few milliseconds (e.g. on localhost
+  // with a rejected login). Without this the "Signing in…" feedback flashes by
+  // and it looks like the click did nothing.
+  const MIN_LOADING_MS = 450
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    const startedAt = Date.now()
     setIsLoading(true)
     try {
       await login(email, password)
       router.push(redirect)
       router.refresh()
-    } catch (err) {
+    } catch {
+      // Deliberately generic — never reveal whether the email/username or the
+      // password was the problem.
+      const remaining = Math.max(0, MIN_LOADING_MS - (Date.now() - startedAt))
+      if (remaining > 0) await new Promise((r) => setTimeout(r, remaining))
       setError('Invalid email or password. Please try again.')
     } finally {
       setIsLoading(false)
@@ -44,7 +57,7 @@ function LoginForm() {
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="text-sm text-destructive bg-destructive/10 p-3 rounded-md">
+            <div role="alert" className="text-sm text-destructive bg-destructive/10 p-3 rounded-md">
               {error}
             </div>
           )}
@@ -76,8 +89,19 @@ function LoginForm() {
               Forgot password?
             </Link>
           </div>
-          <Button type="submit" className="w-full" disabled={isLoading}>
-            {isLoading ? 'Signing in...' : 'Sign In'}
+          <Button
+            type="submit"
+            className="w-full transition-all duration-150 active:scale-[0.98] active:opacity-90 disabled:pointer-events-none disabled:opacity-60"
+            disabled={isLoading}
+          >
+            {isLoading ? (
+              <>
+                <Loader2 className="animate-spin" aria-hidden="true" />
+                Signing in…
+              </>
+            ) : (
+              'Sign In'
+            )}
           </Button>
           <p className="text-center text-sm text-muted-foreground">
             Don&apos;t have an account?{' '}

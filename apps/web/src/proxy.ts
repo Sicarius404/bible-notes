@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
+import { isPublicAsset } from './lib/public-assets'
 
 const PUBLIC_PATHS = ['/login', '/signup', '/forgot-password']
 
@@ -17,6 +18,11 @@ export function proxy(request: NextRequest) {
 
   // Allow public paths
   if (PUBLIC_PATHS.some(path => pathname.startsWith(path))) {
+    return NextResponse.next()
+  }
+
+  // Allow PWA/browser assets (manifest, service worker, icons) without auth
+  if (isPublicAsset(pathname)) {
     return NextResponse.next()
   }
 

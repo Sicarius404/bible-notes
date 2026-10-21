@@ -6,7 +6,7 @@ import test from 'node:test'
 // test runner cannot resolve, so we exercise the shared source module directly
 // (it has no relative/package imports and is safe to load as ESM).
 // @ts-expect-error TS5097 - these tests are executed directly by Node.
-import { stripHtml, getContentPreview, htmlToPlainText } from '../../../../packages/shared/src/html.ts'
+import { stripHtml, getContentPreview, htmlToPlainText } from '../../../../../packages/shared/src/html.ts'
 
 // @ts-expect-error TS5097 - this test is executed directly by Node.
 import { formatPlainTextAsHtml, removeEmptyParagraphsFromHtml } from './html-content-format.ts'

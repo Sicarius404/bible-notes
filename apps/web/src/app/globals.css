@@ -40,6 +40,24 @@ body {
                     radial-gradient(circle at bottom left, rgba(181, 130, 30, 0.025) 0%, transparent 40%);
   background-attachment: fixed;
   transition: background-color 0.3s ease, color 0.3s ease;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Mobile / PWA touch quality
+   ---------------------------------------------------------------------------
+   - Kill the grey flash on tap.
+   - Prevent the pull-to-refresh/overscroll bounce on standalone iOS PWAs.
+   - Keep iOS from zooming the viewport when a form field is focused: input,
+     textarea and select must be >=16px on touch devices (the standard fix).
+*/
+@media (max-width: 767px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 .dark body {

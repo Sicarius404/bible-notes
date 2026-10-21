@@ -36,7 +36,7 @@ function NavLink({ href, label, icon: Icon }: { href: string; label: string; ico
     <Link
       href={href}
       className={cn(
-        'flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-all duration-200',
+        'flex items-center gap-3 px-3 py-2.5 min-h-11 rounded-md text-sm font-medium transition-all duration-200',
         pathname === href
           ? 'bg-primary/10 text-primary shadow-sm border border-primary/20'
           : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground'
@@ -98,10 +98,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Mobile Header - shown on mobile, hidden on md+ */}
-      <div className="md:hidden fixed top-0 left-0 right-0 z-40 bg-card/80 backdrop-blur-md border-b border-border/50 px-4 py-3 flex items-center gap-4 shadow-sm">
+      <div className="md:hidden fixed top-0 left-0 right-0 z-40 bg-card/80 backdrop-blur-md border-b border-border/50 px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 flex items-center gap-4 shadow-sm">
         <Sheet open={isMobileNavOpen} onOpenChange={setIsMobileNavOpen}>
           <SheetTrigger asChild>
-            <Button variant="ghost" size="icon">
+            <Button variant="ghost" size="icon" className="h-11 w-11">
               <Menu className="h-5 w-5" />
             </Button>
           </SheetTrigger>
@@ -117,7 +117,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Main content */}
-      <main className="flex-1 overflow-auto md:pl-64 pt-16 md:pt-0 min-h-screen">
+      <main className="flex-1 overflow-auto md:pl-64 pt-[calc(env(safe-area-inset-top)+4rem)] md:pt-0 min-h-screen">
         <div className="max-w-4xl mx-auto p-6 animate-in fade-in duration-500">
           {children}
         </div>

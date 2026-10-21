@@ -12,6 +12,7 @@ const PasswordInput = React.forwardRef<HTMLInputElement, Omit<InputProps, "type"
     return (
       <div className="relative">
         <Input
+          id={id}
           className={cn("pr-10", className)}
           ref={ref}
           disabled={disabled}

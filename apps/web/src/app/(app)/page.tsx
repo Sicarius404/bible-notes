@@ -11,26 +11,58 @@ import { getContentPreview, SERVICE_TYPE_LABELS } from '@bible-notes/shared'
 import { BookOpen, Church, Lightbulb, CalendarCheck, Users, ArrowRight } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+
+function SectionError({ label, onRetry }: { label: string; onRetry: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3">
+      <p className="text-sm text-destructive">Couldn&apos;t load {label}.</p>
+      <Button variant="outline" size="sm" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  )
+}
 
 export default function HomePage() {
   const today = format(new Date(), 'yyyy-MM-dd')
 
-  const { data: recentNotes, isLoading: isNotesLoading } = useQuery({
+  const {
+    data: recentNotes,
+    isLoading: isNotesLoading,
+    isError: isNotesError,
+    refetch: refetchNotes,
+  } = useQuery({
     queryKey: ['bible-notes', { page: 1, per_page: 3 }],
     queryFn: () => listBibleNotes({ page: 1, per_page: 3 }),
   })
 
-  const { data: recentSermons, isLoading: isSermonsLoading } = useQuery({
+  const {
+    data: recentSermons,
+    isLoading: isSermonsLoading,
+    isError: isSermonsError,
+    refetch: refetchSermons,
+  } = useQuery({
     queryKey: ['sermons', { page: 1, per_page: 3 }],
     queryFn: () => listSermons({ page: 1, per_page: 3 }),
   })
 
-  const { data: recentRevelations, isLoading: isRevelationsLoading } = useQuery({
+  const {
+    data: recentRevelations,
+    isLoading: isRevelationsLoading,
+    isError: isRevelationsError,
+    refetch: refetchRevelations,
+  } = useQuery({
     queryKey: ['revelations', { page: 1, per_page: 3 }],
     queryFn: () => listRevelations({ page: 1, per_page: 3 }),
   })
 
-  const { data: plans, isLoading: isPlansLoading } = useQuery({
+  const {
+    data: plans,
+    isLoading: isPlansLoading,
+    isError: isPlansError,
+    refetch: refetchPlans,
+  } = useQuery({
     queryKey: ['reading-plans'],
     queryFn: () => listReadingPlans(),
   })
@@ -79,6 +111,7 @@ export default function HomePage() {
       </div>
 
       {/* Reading Plan Progress */}
+      {isPlansError && <SectionError label="reading plans" onRetry={() => refetchPlans()} />}
       {isPlansLoading && (
         <Card className="animate-pulse">
           <CardHeader className="pb-3">
@@ -132,7 +165,9 @@ export default function HomePage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-2">
-            {isNotesLoading ? (
+            {isNotesError ? (
+              <SectionError label="notes" onRetry={() => refetchNotes()} />
+            ) : isNotesLoading ? (
               <div className="space-y-2">
                 {Array.from({ length: 3 }).map((_, i) => (
                   <div key={i} className="p-2">
@@ -176,7 +211,9 @@ export default function HomePage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-2">
-            {isSermonsLoading ? (
+            {isSermonsError ? (
+              <SectionError label="sermons" onRetry={() => refetchSermons()} />
+            ) : isSermonsLoading ? (
               <div className="space-y-2">
                 {Array.from({ length: 3 }).map((_, i) => (
                   <div key={i} className="p-2">
@@ -204,6 +241,7 @@ export default function HomePage() {
       </div>
 
       {/* Recent Revelations */}
+      {isRevelationsError && <SectionError label="revelations" onRetry={() => refetchRevelations()} />}
       {isRevelationsLoading && (
         <Card className="animate-pulse">
           <CardHeader className="pb-3">
