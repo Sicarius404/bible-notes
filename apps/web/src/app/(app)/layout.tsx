@@ -117,7 +117,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Main content */}
-      <main className="flex-1 overflow-auto md:pl-64 pt-[calc(env(safe-area-inset-top)+4rem)] md:pt-0 min-h-screen">
+      <main className="flex-1 min-w-0 md:pl-64 pt-[calc(env(safe-area-inset-top)+4rem)] md:pt-0 min-h-screen">
         <div className="max-w-4xl mx-auto p-6 animate-in fade-in duration-500">
           {children}
         </div>

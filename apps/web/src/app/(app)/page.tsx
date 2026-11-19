@@ -140,7 +140,9 @@ export default function HomePage() {
                 <div className="flex items-center justify-between p-3 rounded-md bg-muted/50 hover:bg-muted transition-colors">
                   <div>
                     <p className="font-medium text-sm">{plan.name}</p>
-                    <p className="text-xs text-muted-foreground">Started {plan.start_date}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Started {format(parseISO(plan.start_date.slice(0, 10)), 'MMMM d, yyyy')}
+                    </p>
                   </div>
                   <CalendarCheck className="h-5 w-5 text-muted-foreground" />
                 </div>

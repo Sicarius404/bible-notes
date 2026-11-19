@@ -4,7 +4,7 @@ FROM node:24-slim
 WORKDIR /app
 
 # Install pnpm
-RUN corepack enable && corepack prepare pnpm@10.33.2 --activate
+RUN corepack enable && corepack prepare pnpm@11.24.0 --activate
 
 # Copy workspace config
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
@@ -15,8 +15,11 @@ COPY packages/shared/package.json packages/shared/
 COPY packages/pocketbase-client/package.json packages/pocketbase-client/
 COPY apps/web/package.json apps/web/
 
-# Install dependencies
-RUN pnpm install --frozen-lockfile
+# Keep pnpm's download store and registry metadata in the builder cache,
+# rather than shipping them in the development image.
+RUN --mount=type=cache,id=bible-notes-pnpm-store,target=/root/.local/share/pnpm/store \
+    --mount=type=cache,id=bible-notes-pnpm-metadata,target=/root/.cache/pnpm \
+    pnpm install --frozen-lockfile --package-import-method=copy
 
 # Expose Next.js dev server port
 EXPOSE 3000

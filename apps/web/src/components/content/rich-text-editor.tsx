@@ -20,17 +20,15 @@ import {
 import { useCallback, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 interface RichTextEditorProps {
   value: string
   onChange: (html: string) => void
   placeholder?: string
   className?: string
+  focused?: boolean
+  disabled?: boolean
 }
 
 export default function RichTextEditor({
@@ -38,6 +36,8 @@ export default function RichTextEditor({
   onChange,
   placeholder = 'Write something...',
   className = '',
+  focused = false,
+  disabled = false,
 }: RichTextEditorProps) {
   const [linkUrl, setLinkUrl] = useState('')
 
@@ -46,13 +46,23 @@ export default function RichTextEditor({
     content: value,
     immediatelyRender: false,
     onUpdate: ({ editor }) => {
-      onChange(editor.getHTML())
+      onChange(focused && editor.isEmpty ? '' : editor.getHTML())
     },
     editorProps: {
-      attributes: {
-        class:
-          'rich-content min-h-[200px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
-      },
+      attributes: (state) => ({
+        role: 'textbox',
+        'aria-multiline': 'true',
+        'aria-label': placeholder,
+        'data-placeholder': placeholder,
+        'data-empty': String(
+          state.doc.childCount === 1 &&
+            state.doc.firstChild?.type.name === 'paragraph' &&
+            state.doc.firstChild.content.size === 0
+        ),
+        class: focused
+          ? 'rich-content min-h-[max(320px,calc(100dvh_-_19rem))] w-full bg-transparent px-4 py-4 text-base sm:text-sm focus-visible:outline-none [&[data-empty=true]]:before:pointer-events-none [&[data-empty=true]]:before:float-left [&[data-empty=true]]:before:h-0 [&[data-empty=true]]:before:text-muted-foreground [&[data-empty=true]]:before:content-[attr(data-placeholder)]'
+          : 'rich-content min-h-[200px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+      }),
     },
   })
 
@@ -75,8 +85,28 @@ export default function RichTextEditor({
   }
 
   return (
-    <div className={`border rounded-md focus-within:ring-1 focus-within:ring-primary focus-within:border-primary transition-all duration-200 bg-card/40 ${className}`}>
-      <div className="flex flex-wrap items-center gap-1 p-2 border-b bg-muted/50">
+    <div
+      inert={disabled}
+      aria-busy={disabled}
+      className={`border rounded-md focus-within:ring-1 focus-within:ring-primary focus-within:border-primary transition-all duration-200 bg-card/40 ${className}`}
+    >
+      <div
+        className={
+          focused
+            ? 'sticky top-[calc(env(safe-area-inset-top)+8.8125rem)] z-10 md:top-[4.3125rem] flex flex-nowrap items-center gap-1 overflow-x-auto border-b bg-background p-2 [&>button]:h-11 [&>button]:min-w-11 [&>button]:shrink-0 [&>div]:shrink-0'
+            : 'flex flex-wrap items-center gap-1 p-2 border-b bg-muted/50'
+        }
+        onMouseDown={(event) => {
+          // Keep the editor selection without blocking the portalled link input.
+          if (
+            event.target instanceof Element &&
+            event.currentTarget.contains(event.target) &&
+            event.target.closest('button')
+          ) {
+            event.preventDefault()
+          }
+        }}
+      >
         <Toggle
           size="sm"
           pressed={editor.isActive('bold')}
@@ -105,9 +135,7 @@ export default function RichTextEditor({
         <Toggle
           size="sm"
           pressed={editor.isActive('heading', { level: 1 })}
-          onPressedChange={() =>
-            editor.chain().focus().toggleHeading({ level: 1 }).run()
-          }
+          onPressedChange={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
           aria-label="Heading 1"
         >
           <Heading1 className="h-4 w-4" />
@@ -115,9 +143,7 @@ export default function RichTextEditor({
         <Toggle
           size="sm"
           pressed={editor.isActive('heading', { level: 2 })}
-          onPressedChange={() =>
-            editor.chain().focus().toggleHeading({ level: 2 }).run()
-          }
+          onPressedChange={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
           aria-label="Heading 2"
         >
           <Heading2 className="h-4 w-4" />
@@ -125,9 +151,7 @@ export default function RichTextEditor({
         <Toggle
           size="sm"
           pressed={editor.isActive('heading', { level: 3 })}
-          onPressedChange={() =>
-            editor.chain().focus().toggleHeading({ level: 3 }).run()
-          }
+          onPressedChange={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
           aria-label="Heading 3"
         >
           <Heading3 className="h-4 w-4" />
@@ -160,7 +184,13 @@ export default function RichTextEditor({
         <div className="w-px h-4 bg-border mx-1" />
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-8 px-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 px-2"
+              aria-label="Add link"
+            >
               <LinkIcon className="h-4 w-4" />
             </Button>
           </PopoverTrigger>
@@ -168,6 +198,7 @@ export default function RichTextEditor({
             <div className="flex gap-2">
               <Input
                 placeholder="https://example.com"
+                className={focused ? 'text-base sm:text-sm' : undefined}
                 value={linkUrl}
                 onChange={(e) => setLinkUrl(e.target.value)}
                 onKeyDown={(e) => {
@@ -177,7 +208,7 @@ export default function RichTextEditor({
                   }
                 }}
               />
-              <Button size="sm" onClick={setLink}>
+              <Button type="button" size="sm" onClick={setLink}>
                 Add
               </Button>
             </div>
@@ -186,7 +217,11 @@ export default function RichTextEditor({
       </div>
       <EditorContent editor={editor} />
       {editor && (
-        <BubbleMenu editor={editor} tippyOptions={{ duration: 100 }} className="flex items-center gap-1 bg-background border border-border shadow-md rounded-md p-1 z-50">
+        <BubbleMenu
+          editor={editor}
+          tippyOptions={{ duration: 100 }}
+          className="flex items-center gap-1 bg-background border border-border shadow-md rounded-md p-1 z-50"
+        >
           <Toggle
             size="sm"
             className="h-7 px-2"

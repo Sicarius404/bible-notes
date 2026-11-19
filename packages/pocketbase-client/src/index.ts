@@ -1,4 +1,5 @@
 export { getPocketBase, resetPocketBase, escapeFilterValue } from './client'
+export { createLegacySermon, getLegacySermon, updateLegacySermon, deleteLegacySermon, listLegacySermons } from './legacy-sermons'
 export type { PocketBase } from './client'
 export {
   signUp,

@@ -18,6 +18,9 @@ server/pb_data/
 server/pocketbase
 server/pb_migrations/*.db
 
+# Personal Samsung Notes export
+samsung-notes-import.json
+
 # Backups
 backups/
 

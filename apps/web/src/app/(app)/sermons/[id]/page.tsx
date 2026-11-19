@@ -6,24 +6,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
 import { getSermon, updateSermon, deleteSermon } from '@bible-notes/pocketbase-client'
-import { SERVICE_TYPES, SERVICE_TYPE_LABELS, sermonSchema, toDateInputValue } from '@bible-notes/shared'
-import RichTextEditor from '@/components/content/rich-text-editor'
+import { SERVICE_TYPE_LABELS, sermonSchema, toDateInputValue } from '@bible-notes/shared'
+import SermonEditor, { type SermonFormData } from '@/components/forms/sermon-editor'
 import DeleteDialog from '@/components/delete-dialog'
 import HtmlContent from '@/components/content/html-content'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { CampusInput } from '@/components/forms/campus-input'
-import { PastorInput } from '@/components/forms/pastor-input'
-import { ArrowLeft, Pencil, Trash2, Save, X, Church } from 'lucide-react'
-import type { ServiceType } from '@bible-notes/shared'
-
-type SermonFormData = z.infer<typeof sermonSchema>
+import { ArrowLeft, Pencil, Trash2, Church } from 'lucide-react'
 
 export default function SermonDetailPage() {
   const params = useParams()
@@ -32,20 +23,11 @@ export default function SermonDetailPage() {
   const id = params.id as string
   const [isEditing, setIsEditing] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
-
   const { data: sermon, isLoading } = useQuery({
     queryKey: ['sermon', id],
     queryFn: () => getSermon(id),
   })
-
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    watch,
-    reset,
-    formState: { errors },
-  } = useForm<SermonFormData>({
+  const form = useForm<SermonFormData>({
     resolver: zodResolver(sermonSchema),
     defaultValues: {
       date: '',
@@ -56,20 +38,16 @@ export default function SermonDetailPage() {
       content: '',
     },
   })
-
-  const serviceType = watch('service_type')
-  const campus = watch('campus')
-  const pastor = watch('pastor')
-
+  const { reset } = form
   const updateMutation = useMutation({
     mutationFn: (data: SermonFormData) => updateSermon(id, data),
     onSuccess: (updated) => {
       queryClient.setQueryData(['sermon', id], updated)
       queryClient.invalidateQueries({ queryKey: ['sermons'] })
+      reset({ ...updated, date: toDateInputValue(updated.date) })
       setIsEditing(false)
     },
   })
-
   const deleteMutation = useMutation({
     mutationFn: () => deleteSermon(id),
     onSuccess: () => {
@@ -77,7 +55,6 @@ export default function SermonDetailPage() {
       router.push('/sermons')
     },
   })
-
   const handleEdit = useCallback(() => {
     if (sermon) {
       reset({
@@ -88,36 +65,12 @@ export default function SermonDetailPage() {
         service_type: sermon.service_type,
         content: sermon.content,
       })
+      updateMutation.reset()
       setIsEditing(true)
     }
-  }, [sermon, reset])
+  }, [sermon, reset, updateMutation])
 
-  const handleCancel = useCallback(() => {
-    setIsEditing(false)
-    if (sermon) {
-      reset({
-        date: toDateInputValue(sermon.date),
-        title: sermon.title,
-        pastor: sermon.pastor,
-        campus: sermon.campus,
-        service_type: sermon.service_type,
-        content: sermon.content,
-      })
-    }
-  }, [sermon, reset])
-
-  const onSubmit = useCallback(
-    (data: SermonFormData) => {
-      updateMutation.mutate(data)
-    },
-    [updateMutation]
-  )
-
-  const handleDelete = useCallback(() => {
-    deleteMutation.mutate()
-  }, [deleteMutation])
-
-  if (isLoading) {
+  if (isLoading || !sermon) {
     return (
       <div className="space-y-6">
         <div className="flex items-center gap-4">
@@ -129,212 +82,96 @@ export default function SermonDetailPage() {
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
-          <h2 className="text-2xl font-semibold">Loading...</h2>
+          <h2 className="text-2xl font-semibold">
+            {isLoading ? 'Loading...' : 'Sermon not found'}
+          </h2>
         </div>
+        {!isLoading && (
+          <p className="text-muted-foreground">
+            The sermon you are looking for does not exist or has been deleted.
+          </p>
+        )}
       </div>
     )
   }
-
-  if (!sermon) {
+  if (isEditing) {
     return (
-      <div className="space-y-6">
-        <div className="flex items-center gap-4">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Back to sermons"
-            onClick={() => router.push('/sermons')}
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <h2 className="text-2xl font-semibold">Sermon not found</h2>
-        </div>
-        <p className="text-muted-foreground">
-          The sermon you are looking for does not exist or has been deleted.
-        </p>
-        <Button onClick={() => router.push('/sermons')}>Back to Sermons</Button>
+      <div className="-mx-3 min-w-0 sm:mx-0">
+        <SermonEditor
+          form={form}
+          initialView="notes"
+          onSave={(data) => updateMutation.mutate(data)}
+          onCancel={() => setIsEditing(false)}
+          isSaving={updateMutation.isPending}
+          error={
+            updateMutation.isError
+              ? 'Failed to update sermon. Your notes are still here — please try again.'
+              : undefined
+          }
+          saveLabel="Save Changes"
+        />
       </div>
     )
   }
-
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
+    <div className="min-w-0 space-y-6">
+      <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 items-start gap-2 sm:gap-4">
           <Button
             variant="ghost"
             size="icon"
+            className="shrink-0"
             aria-label="Back to sermons"
             onClick={() => router.push('/sermons')}
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
-          <div>
-            <h2 className="text-2xl font-semibold flex items-center gap-2">
-              <Church className="h-6 w-6" />
-              {isEditing ? 'Edit Sermon' : sermon.title}
+          <div className="min-w-0">
+            <h2 className="flex items-start gap-2 text-2xl font-semibold [overflow-wrap:anywhere]">
+              <Church className="mt-1 h-6 w-6 shrink-0" />
+              {sermon.title}
             </h2>
-            {!isEditing && (
-              <p className="text-muted-foreground">
-                {sermon.pastor} · {sermon.campus} ·{' '}
-                {sermon.date ? format(parseISO(sermon.date), 'MMMM d, yyyy') : ''}
-              </p>
-            )}
+            <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              {sermon.pastor} · {sermon.campus}
+            </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          {!isEditing ? (
-            <>
-              <Button variant="outline" onClick={handleEdit}>
-                <Pencil className="h-4 w-4 mr-1" />
-                Edit
-              </Button>
-              <Button variant="destructive" onClick={() => setDeleteDialogOpen(true)}>
-                <Trash2 className="h-4 w-4 mr-1" />
-                Delete
-              </Button>
-            </>
-          ) : (
-            <Button variant="outline" onClick={handleCancel}>
-              <X className="h-4 w-4 mr-1" />
-              Cancel
-            </Button>
-          )}
+        <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
+          <Button variant="outline" onClick={handleEdit}>
+            <Pencil className="mr-1 h-4 w-4" />
+            Edit Notes
+          </Button>
+          <Button variant="destructive" onClick={() => setDeleteDialogOpen(true)}>
+            <Trash2 className="mr-1 h-4 w-4" />
+            Delete
+          </Button>
         </div>
       </div>
-
-      {isEditing ? (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="secondary" className="capitalize">
+            {SERVICE_TYPE_LABELS[sermon.service_type]}
+          </Badge>
+          <span className="text-sm text-muted-foreground">
+            {sermon.date ? format(parseISO(sermon.date), 'EEEE, MMMM d, yyyy') : ''}
+          </span>
+        </div>
         <Card>
-          <CardContent className="pt-6">
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="date">Date</Label>
-                  <Input id="date" type="date" {...register('date')} />
-                  {errors.date && (
-                    <p className="text-xs text-destructive">{errors.date.message}</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="title">Title</Label>
-                  <Input id="title" placeholder="Sermon title" {...register('title')} />
-                  {errors.title && (
-                    <p className="text-xs text-destructive">{errors.title.message}</p>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="pastor">Pastor</Label>
-                  <PastorInput
-                    value={pastor}
-                    onChange={(value) => setValue('pastor', value, { shouldValidate: true })}
-                    placeholder="Pastor name"
-                  />
-                  {errors.pastor && (
-                    <p className="text-xs text-destructive">{errors.pastor.message}</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="campus">Campus</Label>
-                  <CampusInput
-                    value={campus}
-                    onChange={(value) => setValue('campus', value, { shouldValidate: true })}
-                    placeholder="Campus name"
-                  />
-                  {errors.campus && (
-                    <p className="text-xs text-destructive">{errors.campus.message}</p>
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Service Type</Label>
-                <div className="rounded-xl border bg-muted/30 p-1">
-                  <ToggleGroup
-                    type="single"
-                    value={serviceType}
-                    onValueChange={(value) => {
-                      if (!value) return
-                      setValue('service_type', value as ServiceType, {
-                        shouldDirty: true,
-                        shouldTouch: true,
-                        shouldValidate: true,
-                      })
-                    }}
-                    className="grid w-full grid-cols-3 gap-1"
-                  >
-                    {SERVICE_TYPES.map((type) => (
-                      <ToggleGroupItem key={type} value={type} className="w-full rounded-lg">
-                        {SERVICE_TYPE_LABELS[type]}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                </div>
-                {errors.service_type && (
-                  <p className="text-xs text-destructive">{errors.service_type.message}</p>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="content">Content</Label>
-                <RichTextEditor
-                  value={watch('content') || ''}
-                  onChange={(html) => setValue('content', html, { shouldValidate: true, shouldDirty: true })}
-                  placeholder="Sermon notes and content..."
-                />
-                {errors.content && (
-                  <p className="text-xs text-destructive">{errors.content.message}</p>
-                )}
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                <Button type="submit" disabled={updateMutation.isPending}>
-                  <Save className="h-4 w-4 mr-1" />
-                  {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
-                </Button>
-                <Button type="button" variant="outline" onClick={handleCancel}>
-                  Cancel
-                </Button>
-              </div>
-
-              {updateMutation.isError && (
-                <p className="text-sm text-destructive">
-                  Failed to update sermon. Please try again.
-                </p>
-              )}
-            </form>
+          <CardHeader className="p-4 sm:p-6">
+            <CardTitle className="text-lg">Sermon Notes</CardTitle>
+          </CardHeader>
+          <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6">
+            <div className="rich-content whitespace-pre-wrap [overflow-wrap:anywhere]">
+              <HtmlContent html={sermon.content} linkifyVerses />
+            </div>
           </CardContent>
         </Card>
-      ) : (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary" className="capitalize">
-              {SERVICE_TYPE_LABELS[sermon.service_type]}
-            </Badge>
-            <span className="text-sm text-muted-foreground">
-              {sermon.date ? format(parseISO(sermon.date), 'EEEE, MMMM d, yyyy') : ''}
-            </span>
-          </div>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Sermon Notes</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="rich-content whitespace-pre-wrap">
-                <HtmlContent html={sermon.content} linkifyVerses />
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+      </div>
       <DeleteDialog
         isOpen={deleteDialogOpen}
         title="Delete Sermon"
         description={`Are you sure you want to delete "${sermon.title}"? This action cannot be undone.`}
-        onConfirm={handleDelete}
+        onConfirm={() => deleteMutation.mutate()}
         onCancel={() => setDeleteDialogOpen(false)}
         isLoading={deleteMutation.isPending}
         error={deleteMutation.isError ? 'Failed to delete sermon. Please try again.' : null}

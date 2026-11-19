@@ -7,13 +7,20 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 interface PastorInputProps {
+  id?: string
   value: string
   onChange: (value: string) => void
   placeholder?: string
   className?: string
 }
 
-export function PastorInput({ value, onChange, placeholder = 'Pastor', className }: PastorInputProps) {
+export function PastorInput({
+  id,
+  value,
+  onChange,
+  placeholder = 'Pastor',
+  className,
+}: PastorInputProps) {
   const [inputValue, setInputValue] = useState(value)
   // Keep the input in sync when the controlled value changes from outside
   // (React's recommended "adjust state when a prop changes" pattern).
@@ -63,9 +70,7 @@ export function PastorInput({ value, onChange, placeholder = 'Pastor', className
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setOpen(true)
-      setHighlightedIndex((prev) =>
-        prev < filteredPastors.length - 1 ? prev + 1 : prev
-      )
+      setHighlightedIndex((prev) => (prev < filteredPastors.length - 1 ? prev + 1 : prev))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setHighlightedIndex((prev) => (prev > 0 ? prev - 1 : -1))
@@ -87,9 +92,7 @@ export function PastorInput({ value, onChange, placeholder = 'Pastor', className
     setInputValue(newValue)
     setOpen(true)
     setHighlightedIndex(-1)
-    if (newValue.trim() === '') {
-      onChange('')
-    }
+    onChange(newValue)
   }
 
   const handleBlur = () => {
@@ -115,6 +118,7 @@ export function PastorInput({ value, onChange, placeholder = 'Pastor', className
     <div ref={containerRef} className={cn('relative', className)}>
       <Input
         ref={inputRef}
+        id={id}
         value={inputValue}
         onChange={handleChange}
         onKeyDown={handleKeyDown}

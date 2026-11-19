@@ -11,6 +11,8 @@ services:
       - ./server/hooks:/pb_hooks
     environment:
       - TZ=UTC
+      - DEV_SEED_ENABLED=${DEV_SEED_ENABLED:-false}
+      - DEV_SEED_PASSWORD=${DEV_SEED_PASSWORD:-}
 
   web:
     build:
@@ -22,16 +24,18 @@ services:
     environment:
       # SSR: internal Docker hostname
       - POCKETBASE_URL=http://pocketbase:8090
-      # Browser: proxied through Nginx at /api
-      - NEXT_PUBLIC_POCKETBASE_URL=/api
+      # Browser: PocketBase is exposed on the host at port 8090 in this dev stack
+      - NEXT_PUBLIC_POCKETBASE_URL=http://localhost:8090
       - NEXT_PUBLIC_APP_URL=http://localhost:3000
       - NEXT_PUBLIC_BIBLE_GATEWAY_URL=https://www.biblegateway.com/passage/
       - NEXT_PUBLIC_DEFAULT_BIBLE_VERSION=NIV
     depends_on:
       - pocketbase
     volumes:
-      # Mount source code for hot reloading
-      - .:/app
+      # Mount the active web workspace for hot reloading; mobile is shelved
+      - ./apps/web:/app/apps/web
+      - ./packages/shared:/app/packages/shared
+      - ./packages/pocketbase-client:/app/packages/pocketbase-client
       # Preserve container node_modules to avoid host conflicts
       - /app/node_modules
       - /app/apps/web/node_modules

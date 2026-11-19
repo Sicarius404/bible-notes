@@ -16,6 +16,7 @@ const USER_SCOPED_COLLECTIONS = [
     "bible_notes",
     "small_group_notes",
     "sermons",
+    "legacy_sermons",
     "reading_plans",
     "reading_plan_progress",
     "revelations",

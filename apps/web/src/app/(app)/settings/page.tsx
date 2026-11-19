@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Download, Upload, CheckCircle2, AlertCircle } from 'lucide-react'
+import { InstallInstructions } from '@/components/pwa/install-instructions'
 
 export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -56,10 +57,11 @@ export default function SettingsPage() {
         !data.bible_notes &&
         !data.small_group_notes &&
         !data.sermons &&
+        !data.legacy_sermons &&
         !data.revelations
       ) {
         alert(
-          'Invalid export file. Expected at least one of: bible_notes, small_group_notes, sermons, revelations.'
+          'Invalid export file. Expected notes, sermons, legacy sermons, or revelations.'
         )
         return
       }
@@ -79,8 +81,10 @@ export default function SettingsPage() {
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-semibold">Settings</h2>
-        <p className="text-muted-foreground">Export or import your data</p>
+        <p className="text-muted-foreground">Install the app or manage your data</p>
       </div>
+
+      <InstallInstructions />
 
       {/* Export */}
       <Card>
@@ -90,7 +94,7 @@ export default function SettingsPage() {
             Export Data
           </CardTitle>
           <CardDescription>
-            Download all your Bible notes, small group notes, sermons, and revelations as a JSON file.
+            Download all your Bible notes, small group notes, sermons, legacy sermons, and revelations as a JSON file.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -148,6 +152,7 @@ export default function SettingsPage() {
                   { label: 'Bible Notes', count: importResult.bible_notes },
                   { label: 'Small Group Notes', count: importResult.small_group_notes },
                   { label: 'Sermons', count: importResult.sermons },
+                  { label: 'Legacy Sermons', count: importResult.legacy_sermons },
                   { label: 'Revelations', count: importResult.revelations },
                 ].map(({ label, count }) => (
                   <Card key={label}>
@@ -158,6 +163,8 @@ export default function SettingsPage() {
                   </Card>
                 ))}
               </div>
+
+              {importResult.legacy_skipped > 0 && <p className="text-sm text-muted-foreground">{importResult.legacy_skipped} legacy sermons already imported were skipped.</p>}
 
               {importResult.errors.length > 0 && (
                 <div className="space-y-2">

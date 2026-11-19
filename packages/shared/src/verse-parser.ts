@@ -218,7 +218,7 @@ export function linkifyVerses(text: string, version?: string): string {
   VERSE_REGEX.lastIndex = 0
   return escaped.replace(VERSE_REGEX, (match) => {
     const url = verseToUrl(match, version)
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="verse-link">${match}</a>`
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="verse-link bibleref">${match}</a>`
   })
 }
 
@@ -239,7 +239,7 @@ export function linkifyVersesInHtml(html: string, version?: string): string {
       VERSE_REGEX.lastIndex = 0
       return part.replace(VERSE_REGEX, (match) => {
         const url = verseToUrl(match, version)
-        return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="verse-link">${match}</a>`
+        return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="verse-link bibleref">${match}</a>`
       })
     })
     .join('')

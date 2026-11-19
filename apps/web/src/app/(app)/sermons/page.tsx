@@ -144,12 +144,17 @@ export default function SermonsPage() {
         </div>
       </div>
 
+      <nav aria-label="Sermon sections" className="flex gap-2 border-b pb-2">
+        <Button variant="secondary" asChild><Link href="/sermons" aria-current="page">Sermons</Link></Button>
+        <Button variant="ghost" asChild><Link href="/legacy-sermons">Legacy Sermons</Link></Button>
+      </nav>
+
       {/* Filters */}
       <div className="hidden md:block">
         <Card>
         <CardContent className="p-6 space-y-4">
-          <div className="flex flex-col md:flex-row gap-3">
-            <div className="flex-1">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+            <div className="col-span-2 min-w-0 lg:col-span-1">
               <Label className="text-xs mb-1 block">Search</Label>
               <div className="relative">
                 <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -162,7 +167,7 @@ export default function SermonsPage() {
                 />
               </div>
             </div>
-            <div className="w-full md:w-48">
+            <div className="min-w-0">
               <Label className="text-xs mb-1 block">Pastor</Label>
               <Input
                 placeholder="Filter by pastor"
@@ -171,7 +176,7 @@ export default function SermonsPage() {
                 onKeyDown={handleKeyDown}
               />
             </div>
-            <div className="w-full md:w-48">
+            <div className="min-w-0">
               <Label className="text-xs mb-1 block">Campus</Label>
               <Select value={campus} onValueChange={(v) => { setCampus(v); setPage(1); }}>
                 <SelectTrigger>
@@ -188,8 +193,8 @@ export default function SermonsPage() {
             </div>
           </div>
 
-          <div className="flex flex-col md:flex-row gap-3 items-end">
-            <div>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="shrink-0">
               <Label className="text-xs mb-1 block">Service Type</Label>
               <ToggleGroup
                 type="single"
@@ -207,8 +212,8 @@ export default function SermonsPage() {
                 ))}
               </ToggleGroup>
             </div>
-            <div className="flex-1 flex gap-3">
-              <div>
+            <div className="flex flex-wrap gap-3">
+              <div className="min-w-0">
                 <Label className="text-xs mb-1 block">From</Label>
                 <Input
                   type="date"
@@ -216,7 +221,7 @@ export default function SermonsPage() {
                   onChange={(e) => { setDateFrom(e.target.value); setPage(1); }}
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <Label className="text-xs mb-1 block">To</Label>
                 <Input
                   type="date"

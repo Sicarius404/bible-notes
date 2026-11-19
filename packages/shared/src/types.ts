@@ -33,6 +33,11 @@ export interface Sermon {
   updated_at: string
 }
 
+export interface LegacySermon extends Omit<Sermon, 'service_type'> {
+  service_type: ServiceType | 'unknown'
+  source_id?: string
+}
+
 export interface ReadingPlan {
   id: string
   user_id: string
