@@ -1,13 +1,10 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { format } from 'date-fns'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { createBibleNote } from '@bible-notes/pocketbase-client'
 import { extractVerseRefs, bibleNoteSchema } from '@bible-notes/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,86 +12,105 @@ import RichTextEditor from '@/components/content/rich-text-editor'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { useBibleNoteSync } from '@/components/providers/bible-note-sync-provider'
 import { X, Plus, ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
 
-type FormData = z.infer<typeof bibleNoteSchema>
+const formSchema = bibleNoteSchema.extend({
+  title: bibleNoteSchema.shape.title.max(255, 'Title must be 255 characters or fewer'),
+  verse_refs: z.array(z.string()).min(1, 'Add a verse reference'),
+  verseInput: z.string(),
+})
+
+type FormData = z.infer<typeof formSchema>
+type Sync = NonNullable<ReturnType<typeof useBibleNoteSync>>
 
 export default function NewBibleNotePage() {
-  const router = useRouter()
-  const queryClient = useQueryClient()
-  const [verseRefs, setVerseRefs] = useState<string[]>([])
-  const [verseInput, setVerseInput] = useState('')
-  const [detectedVerses, setDetectedVerses] = useState<string[]>([])
+  const sync = useBibleNoteSync()
+  if (!sync) return <Link href="/login?redirect=/bible-notes/new">Sign in to write a Bible Note</Link>
+  if (!sync.creation) {
+    return sync.storageError
+      ? <p role="alert">Couldn&apos;t open local note storage. Reload the page to try again.</p>
+      : <p role="status">Opening note editor…</p>
+  }
+
+  return <BibleNoteForm {...sync} creation={sync.creation} />
+}
+
+function BibleNoteForm({ creation, storageError, saveDraft, submit }: Sync & { creation: NonNullable<Sync['creation']> }) {
+  const autosave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const {
     register,
     handleSubmit,
-    watch,
+    control,
     setValue,
-    formState: { errors },
+    reset,
+    subscribe,
+    formState: { errors, isDirty, isSubmitting },
   } = useForm<FormData>({
-    resolver: zodResolver(bibleNoteSchema),
-    defaultValues: {
+    resolver: zodResolver(formSchema),
+    defaultValues: creation.draft ?? creation.queued?.values ?? {
       title: '',
       date: format(new Date(), 'yyyy-MM-dd'),
       content: '',
+      verse_refs: [],
+      verseInput: '',
     },
   })
 
-  const content = watch('content')
+  const [content, verseRefs, verseInput] = useWatch({
+    control,
+    name: ['content', 'verse_refs', 'verseInput'],
+  })
+  const detectedVerses = extractVerseRefs(content).filter((ref) => !verseRefs.includes(ref))
 
   useEffect(() => {
-    if (content) {
-      const refs = extractVerseRefs(content)
-      setDetectedVerses(refs.filter((ref) => !verseRefs.includes(ref)))
-    } else {
-      setDetectedVerses([])
-    }
-  }, [content, verseRefs])
-
-  const mutation = useMutation({
-    mutationFn: (data: { title: string; date: string; verse_refs: string[]; content: string }) => createBibleNote(data),
-    onSuccess: (note) => {
-      queryClient.invalidateQueries({ queryKey: ['bible-notes'] })
-      router.push(`/bible-notes/${note.id}`)
-    },
-  })
-
-  const onSubmit = (data: FormData) => {
-    mutation.mutate({
-      title: data.title,
-      date: data.date,
-      verse_refs: verseRefs,
-      content: data.content,
+    const unsubscribe = subscribe({
+      formState: { values: true },
+      callback: ({ values, name }) => {
+        if (!name) return
+        clearTimeout(autosave.current)
+        autosave.current = setTimeout(() => { void saveDraft(values) }, 350)
+      },
     })
+    return () => {
+      unsubscribe()
+      clearTimeout(autosave.current)
+    }
+  }, [saveDraft, subscribe])
+
+  const onSubmit = async (data: FormData) => {
+    clearTimeout(autosave.current)
+    await submit(data)
+    reset(data, { keepValues: true })
   }
 
-  const handleAddVerse = useCallback(() => {
+  const handleAddVerse = () => {
     const trimmed = verseInput.trim()
     if (!trimmed) return
-    if (verseRefs.includes(trimmed)) {
-      setVerseInput('')
-      return
+    if (!verseRefs.includes(trimmed)) {
+      setValue('verse_refs', [...verseRefs, trimmed], { shouldDirty: true, shouldValidate: true })
     }
-    setVerseRefs((prev) => [...prev, trimmed])
-    setVerseInput('')
-  }, [verseInput, verseRefs])
-
-  const handleRemoveVerse = useCallback((ref: string) => {
-    setVerseRefs((prev) => prev.filter((r) => r !== ref))
-  }, [])
+    setValue('verseInput', '', { shouldDirty: true })
+  }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault()
       handleAddVerse()
     }
   }
 
-  const handleAddDetected = (ref: string) => {
-    setVerseRefs((prev) => [...prev, ref])
-  }
+  const hasDraft = !!creation.draft || isDirty
+  const unchangedSubmission = !!(creation.queued || creation.syncedId) &&
+    !hasDraft && !creation.needsAttention && !storageError
+  const status = isSubmitting ? 'Saving on this device…'
+    : creation.needsAttention ? 'Needs attention'
+    : creation.queued ? 'Waiting to sync'
+    : creation.syncedId ? 'Synced'
+    : creation.draft ? 'Local draft'
+    : ''
 
   return (
     <div className="space-y-6">
@@ -110,7 +126,7 @@ export default function NewBibleNotePage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+      <form method="post" onSubmit={(event) => { void handleSubmit(onSubmit)(event) }} className="space-y-6">
         <Card className="border-primary/20 shadow-md bg-card/60 backdrop-blur-sm">
           <CardHeader>
             <CardTitle>Note Details</CardTitle>
@@ -121,6 +137,7 @@ export default function NewBibleNotePage() {
               <Label htmlFor="title">Title</Label>
               <Input
                 id="title"
+                maxLength={255}
                 placeholder="Enter a title for your note..."
                 {...register('title')}
               />
@@ -151,7 +168,8 @@ export default function NewBibleNotePage() {
                     {ref}
                     <button
                       type="button"
-                      onClick={() => handleRemoveVerse(ref)}
+                      aria-label={`Remove ${ref}`}
+                      onClick={() => setValue('verse_refs', verseRefs.filter((value) => value !== ref), { shouldDirty: true })}
                       className="ml-1 rounded-full hover:bg-primary/20 p-0.5"
                     >
                       <X className="h-3 w-3" />
@@ -163,15 +181,19 @@ export default function NewBibleNotePage() {
                 <Input
                   id="verse_refs"
                   placeholder="e.g. John 3:16"
-                  value={verseInput}
-                  onChange={(e) => setVerseInput(e.target.value)}
+                  aria-invalid={!!errors.verse_refs}
+                  aria-describedby={errors.verse_refs ? 'verse-refs-error' : 'verse-refs-help'}
+                  {...register('verseInput')}
                   onKeyDown={handleKeyDown}
                 />
-                <Button type="button" variant="outline" onClick={handleAddVerse}>
+                <Button type="button" variant="outline" aria-label="Add verse reference" onClick={handleAddVerse}>
                   <Plus className="h-4 w-4" />
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">Press Enter to add a verse reference</p>
+              <p id="verse-refs-help" className="text-xs text-muted-foreground">Press Enter to add a verse reference</p>
+              {errors.verse_refs && (
+                <p id="verse-refs-error" role="alert" className="text-sm text-destructive">{errors.verse_refs.message}</p>
+              )}
             </div>
 
             {/* Content */}
@@ -194,7 +216,7 @@ export default function NewBibleNotePage() {
                     <button
                       key={ref}
                       type="button"
-                      onClick={() => handleAddDetected(ref)}
+                      onClick={() => setValue('verse_refs', [...verseRefs, ref], { shouldDirty: true, shouldValidate: true })}
                       className="text-primary hover:underline cursor-pointer"
                     >
                       {ref}
@@ -214,13 +236,27 @@ export default function NewBibleNotePage() {
               Cancel
             </Button>
           </Link>
-          <Button type="submit" className="hover:scale-[1.02] active:scale-95 transition-all duration-200 shadow-md shadow-primary/20" disabled={mutation.isPending}>
-            {mutation.isPending ? 'Saving...' : 'Save Note'}
+          <Button
+            type="submit"
+            className="hover:scale-[1.02] active:scale-95 transition-all duration-200 shadow-md shadow-primary/20"
+            disabled={isSubmitting || creation.queued?.attempted || unchangedSubmission}
+          >
+            {creation.syncedId ? 'Save as New Note' : 'Save Note'}
           </Button>
         </div>
 
-        {mutation.isError && (
-          <p className="text-sm text-destructive">Failed to save note. Please try again.</p>
+        <p role="status" className="text-sm text-muted-foreground">{status}</p>
+        {(creation.queued || creation.syncedId) && creation.draft && (
+          <p className="text-sm text-muted-foreground">Local draft</p>
+        )}
+        {creation.syncedId && (
+          <Link href={`/bible-notes/${creation.syncedId}`} className="text-sm text-primary underline">View saved note</Link>
+        )}
+        {creation.needsAttention && (
+          <p className="text-sm text-destructive">PocketBase couldn&apos;t confirm this version. Your note is still on this device.</p>
+        )}
+        {storageError && (
+          <p role="alert" className="text-sm text-destructive">Couldn&apos;t save this note on your device. Try saving again.</p>
         )}
       </form>
     </div>

@@ -48,6 +48,8 @@ npm-debug.log*
 
 # Testing
 coverage/
+apps/web/playwright-report/
+apps/web/test-results/
 
 # Mobile
 apps/mobile/.expo/

@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '@/components/providers/pocketbase-provider'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/sheet'
@@ -19,6 +19,7 @@ import {
   Menu,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { prepareBibleNoteShell } from '@/lib/bible-note-shell'
 
 const navItems = [
   { href: '/', label: 'Home', icon: Home },
@@ -89,6 +90,22 @@ function NavContent({ onClick }: { onClick?: () => void }) {
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
+  const { user } = useAuth()
+  useEffect(() => {
+    if (!user) return
+    const prepare = () => {
+      void prepareBibleNoteShell().catch(() => {
+        // A previously prepared shell remains available when the network drops.
+      })
+    }
+    prepare()
+    window.addEventListener('online', prepare)
+    navigator.serviceWorker?.addEventListener('controllerchange', prepare)
+    return () => {
+      window.removeEventListener('online', prepare)
+      navigator.serviceWorker?.removeEventListener('controllerchange', prepare)
+    }
+  }, [user])
 
   return (
     <div className="min-h-screen flex">
