@@ -113,10 +113,10 @@ export default function SettingsPage() {
           {library.policy.access === 'manual' && (
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">
-                Your browser can’t tell whether you’re on Wi-Fi. Connect to Wi-Fi first, then select Download now.
+                Your browser can’t tell whether you’re on Wi-Fi. Connect to Wi-Fi before downloading.
               </p>
               <Button type="button" disabled={!library.canDownloadNow} onClick={() => { void library.downloadNow() }}>
-                Download now
+                {library.notes ? 'Refresh offline library' : 'Download now'}
               </Button>
             </div>
           )}

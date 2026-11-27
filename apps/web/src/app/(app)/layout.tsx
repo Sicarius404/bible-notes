@@ -142,12 +142,15 @@ function SignedInLayout({ children, sessionExpired }: { children: React.ReactNod
       <main className="flex-1 min-w-0 md:pl-64 pt-[calc(env(safe-area-inset-top)+4rem)] md:pt-0 min-h-screen">
         <div className="max-w-4xl mx-auto p-6 animate-in fade-in duration-500">
           {sessionExpired && (
-            <p role="status" className="mb-4 text-sm text-muted-foreground">
-              Session expired. Your offline work is available.{' '}
-              <Link href={`/login?redirect=${encodeURIComponent(pathname)}`} className="text-primary underline">
+            <div className="mb-4 rounded-md border border-border bg-card px-3 py-2 text-sm">
+              <p role="status">Session expired. Your offline work is available.</p>
+              <Link
+                href={`/login?redirect=${encodeURIComponent(pathname)}`}
+                className="inline-flex min-h-11 items-center text-primary underline underline-offset-2"
+              >
                 Sign in again to sync
               </Link>
-            </p>
+            </div>
           )}
           {children}
         </div>

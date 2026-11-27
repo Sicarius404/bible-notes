@@ -104,12 +104,12 @@ export default function BibleNotesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
           <h2 className="text-2xl font-semibold">Bible Notes</h2>
           <p className="text-muted-foreground">Your personal Bible study notes</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2 md:justify-end">
           <div className="md:hidden">
             <MobileSearchBar
               onSearchChange={handleSearchChange}
@@ -118,12 +118,12 @@ export default function BibleNotesPage() {
               placeholder="Search notes..."
             />
           </div>
-          <Link href="/bible-notes/new">
-            <Button className="hover:scale-[1.02] active:scale-95 transition-all duration-200 shadow-sm shadow-primary/20">
+          <Button asChild>
+            <Link href="/bible-notes/new">
               <Plus className="h-4 w-4 mr-2" />
               New Note
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 

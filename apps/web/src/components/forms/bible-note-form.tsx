@@ -41,11 +41,13 @@ type BibleNoteFormProps = {
   draftControl?: Ref<BibleNoteDraftControl>
   resolving?: boolean
   saveDraftImmediately?: boolean
+  conflictActive?: boolean
 }
 
 export default function BibleNoteForm({
   initialValues, saveDraft, submit, hasDraft, queued, attempted, synced,
   needsAttention, storageError, submitLabel, onClose, savedHref, draftControl, resolving, saveDraftImmediately,
+  conflictActive,
 }: BibleNoteFormProps) {
   const autosave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const pendingDraft = useRef<BibleNoteValues | undefined>(undefined)
@@ -245,30 +247,26 @@ export default function BibleNoteForm({
       </Card>
 
       {/* Actions */}
-      <div className="flex items-center justify-end gap-3">
-        {onClose ? (
-          <Button type="button" variant="outline" onClick={onClose}>Close editor</Button>
-        ) : (
-          <Button asChild variant="outline"><Link href="/bible-notes">Cancel</Link></Button>
-        )}
-        <Button
-          type="submit"
-          className="hover:scale-[1.02] active:scale-95 transition-all duration-200 shadow-md shadow-primary/20"
-          disabled={isSubmitting || attempted || unchangedSubmission}
-        >
-          {submitLabel}
-        </Button>
+      <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-background pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:static">
+        <div className="min-w-0 space-y-1 text-sm text-muted-foreground">
+          <p role="status">{conflictActive ? '' : status}</p>
+          {(queued || synced) && hasDraft && <p>Local draft</p>}
+          {savedHref && <Link href={savedHref} className="text-primary underline">View saved note</Link>}
+        </div>
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
+          {onClose ? (
+            <Button type="button" variant="outline" onClick={onClose}>Close editor</Button>
+          ) : (
+            <Button asChild variant="outline"><Link href="/bible-notes">Cancel</Link></Button>
+          )}
+          <Button type="submit" disabled={isSubmitting || attempted || unchangedSubmission}>
+            {submitLabel}
+          </Button>
+        </div>
       </div>
 
-      <p role="status" className="text-sm text-muted-foreground">{status}</p>
-      {(queued || synced) && hasDraft && (
-        <p className="text-sm text-muted-foreground">Local draft</p>
-      )}
-      {savedHref && (
-        <Link href={savedHref} className="text-sm text-primary underline">View saved note</Link>
-      )}
-      {needsAttention && (
-        <p className="text-sm text-destructive">PocketBase couldn&apos;t confirm this version. Your note is still on this device.</p>
+      {needsAttention && !conflictActive && (
+        <p className="text-sm text-destructive">This save couldn&apos;t be confirmed. Your note is still on this device.</p>
       )}
       {storageError && (
         <p role="alert" className="text-sm text-destructive">Couldn&apos;t save this note on your device. Try saving again.</p>

@@ -53,6 +53,7 @@ function BibleNoteDetail({ id }: { id: string }) {
   const [resolving, setResolving] = useState(false)
   const draftControl = useRef<BibleNoteDraftControl>(null)
   const localEdit = edits.data?.[id]
+  const conflict = localEdit?.conflict
   const originalDeleted = !!localEdit?.originalDeleted
 
   const remote = useQuery({
@@ -144,47 +145,58 @@ function BibleNoteDetail({ id }: { id: string }) {
           </div>
         )}
       </div>
-      {localEdit?.conflict && localEdit.queued && (
+      {conflict && localEdit.queued && (
         <BibleNoteConflict
           queued={localEdit.queued.values}
-          server={localEdit.conflict.server}
+          server={conflict.server}
           resolving={resolving}
           choose={(kind) => { void choose(kind) }}
         />
+      )}
+      {conflict && sync.storageError && (
+        <p role="alert" className="text-sm text-destructive">
+          Couldn&apos;t save your changes on this device. Try again.
+        </p>
       )}
       {!isEditing && originalDeleted && localWork && (
         <Button variant="outline" onClick={() => setEditorClosed(false)}>Open local draft</Button>
       )}
       {isEditing && base && !sync.loading ? (
-        <BibleNoteForm
-          initialValues={localEdit?.draft ?? localEdit?.queued?.values ?? {
-            title: base.title,
-            date: toDateInputValue(base.date),
-            content: base.content,
-            verse_refs: base.verse_refs,
-            verseInput: '',
-          }}
-          saveDraft={sync.saveDraft}
-          submit={sync.submit}
-          hasDraft={!!localEdit?.draft}
-          queued={!!localEdit?.queued}
-          attempted={!!localEdit?.queued?.attempted}
-          needsAttention={!!localEdit?.needsAttention}
-          synced={!!localEdit?.syncedSession}
-          storageError={sync.storageError}
-          submitLabel={originalDeleted ? 'Save as a new note' : 'Save Changes'}
-          onClose={closeEditor}
-          draftControl={draftControl}
-          resolving={resolving}
-          saveDraftImmediately={!!localEdit?.queued?.create}
-        />
+        <details open={!conflict}>
+          <summary hidden={!conflict} className="mb-3 min-h-11 cursor-pointer rounded-md border border-border bg-card px-4 py-3 text-sm font-medium">
+            Note editor
+          </summary>
+          <BibleNoteForm
+            initialValues={localEdit?.draft ?? localEdit?.queued?.values ?? {
+              title: base.title,
+              date: toDateInputValue(base.date),
+              content: base.content,
+              verse_refs: base.verse_refs,
+              verseInput: '',
+            }}
+            saveDraft={sync.saveDraft}
+            submit={sync.submit}
+            hasDraft={!!localEdit?.draft}
+            queued={!!localEdit?.queued}
+            attempted={!!localEdit?.queued?.attempted}
+            needsAttention={!!localEdit?.needsAttention}
+            synced={!!localEdit?.syncedSession}
+            storageError={!conflict && sync.storageError}
+            submitLabel={originalDeleted ? 'Save as a new note' : 'Save Changes'}
+            onClose={closeEditor}
+            draftControl={draftControl}
+            resolving={resolving}
+            saveDraftImmediately={!!localEdit?.queued?.create}
+            conflictActive={!!conflict}
+          />
+        </details>
       ) : originalDeleted ? (
         localEdit?.replacementId && (
           <Link href={`/bible-notes/${localEdit.replacementId}`} className="text-primary underline">
             Open saved note
           </Link>
         )
-      ) : (
+      ) : !conflict && (
         <Card className="shadow-sm border-border/50 bg-card/80 backdrop-blur-sm">
           <CardContent className="p-6 md:p-8 space-y-6">
             {/* Verse Badges */}
@@ -211,7 +223,7 @@ function BibleNoteDetail({ id }: { id: string }) {
           </CardContent>
         </Card>
       )}
-      {!isEditing && localEdit && (
+      {!isEditing && localEdit && !conflict && (
         <p role="status" className="text-sm text-muted-foreground">
           {localEdit.needsAttention ? 'Needs attention' : localEdit.queued ? 'Waiting to sync'
             : localEdit.draft ? 'Local draft' : localEdit.syncedSession || localEdit.replacementId ? 'Synced' : ''}

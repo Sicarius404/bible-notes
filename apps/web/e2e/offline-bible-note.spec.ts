@@ -75,11 +75,12 @@ test('Wi-Fi only gates library transfers while a cellular Save still syncs', asy
 
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-network-type', { detail: 'unknown' })))
-  await expect(page.getByText(/Connect to Wi-Fi first/)).toBeVisible()
+  await expect(page.getByText(/Connect to Wi-Fi before downloading/)).toBeVisible()
   await expect(ready).toHaveCount(0)
   expect(downloads).toBe(0)
   await page.getByRole('button', { name: 'Download now' }).click()
   await expect(ready).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Refresh offline library' })).toBeVisible()
   const manualDownloads = downloads
   expect(manualDownloads).toBeGreaterThan(0)
 
@@ -315,6 +316,8 @@ test('compares another server edit before keeping the queued save', async ({ pag
   await context.setOffline(false)
   await expect(page.getByRole('status').filter({ hasText: /^Needs attention$/ })).toBeVisible()
   await page.reload()
+  await expect(page.getByLabel('Title', { exact: true })).toBeHidden()
+  await page.getByText('Note editor', { exact: true }).click()
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('My queued edit')
   expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('Edit from another device')
   const comparison = page.getByRole('region', { name: 'Resolve sync conflict' })

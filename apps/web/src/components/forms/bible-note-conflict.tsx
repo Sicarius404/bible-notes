@@ -12,7 +12,7 @@ type NoteVersion = Pick<BibleNote, 'title' | 'date' | 'content' | 'verse_refs'>
 
 function Version({ heading, note }: { heading: string; note: NoteVersion }) {
   return (
-    <article className="min-w-0 space-y-3 rounded-md border p-4">
+    <article className="min-w-0 space-y-3 rounded-md border border-border bg-muted/30 p-3 md:p-4">
       <h4 className="font-semibold">{heading}</h4>
       <div>
         <p className="break-words font-medium">{note.title}</p>
@@ -40,6 +40,7 @@ export default function BibleNoteConflict({
       <Card className="border-primary/40">
         <CardHeader>
           <CardTitle id={title}>{server ? 'Resolve sync conflict' : 'Bible Note deleted on another device'}</CardTitle>
+          <p role="status" className="text-sm text-muted-foreground">Needs attention</p>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className={server ? 'grid gap-4 md:grid-cols-2' : undefined}>
@@ -47,7 +48,7 @@ export default function BibleNoteConflict({
             {server && <Version heading="Server version" note={server} />}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={resolving} onClick={() => choose(server ? 'keep-local' : 'save-as-new')}>
+            <Button type="button" variant="outline" disabled={resolving} onClick={() => choose(server ? 'keep-local' : 'save-as-new')}>
               {server ? 'Keep local version' : 'Save as a new note'}
             </Button>
             <Button type="button" variant="outline" disabled={resolving} onClick={() => choose(server ? 'keep-server' : 'keep-deletion')}>
