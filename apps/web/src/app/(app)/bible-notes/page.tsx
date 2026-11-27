@@ -24,6 +24,8 @@ import { useDebounce } from '@/hooks/use-debounce'
 import MobileSearchBar from '@/components/navigation/mobile-search-bar'
 import DeleteDialog from '@/components/delete-dialog'
 import type { FilterConfig } from '@/components/navigation/filter-sheet'
+import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
+import { searchBibleNoteLibrary } from '@/lib/offline-bible-note-library'
 
 const filterConfig: FilterConfig[] = [
   { key: 'verse_ref', label: 'Verse Reference', type: 'text' },
@@ -41,32 +43,23 @@ export default function BibleNotesPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const debouncedSearch = useDebounce(search, 300)
   const debouncedVerseRef = useDebounce(verseRef, 300)
+  const account = useBibleNoteAccount()
+  const online = useOnline()
+  const library = useBibleNoteLibrary()
+  const filters = { page, per_page: 10, verse_ref: debouncedVerseRef, date_from: dateFrom, date_to: dateTo, search: debouncedSearch }
 
   const toggleExpand = useCallback((id: string) => {
     setExpandedId((prev) => (prev === id ? null : id))
   }, [])
 
-  const { data, isLoading } = useQuery({
-    queryKey: [
-      'bible-notes',
-      {
-        page,
-        verse_ref: debouncedVerseRef || undefined,
-        date_from: dateFrom || undefined,
-        date_to: dateTo || undefined,
-        search: debouncedSearch || undefined,
-      },
-    ],
-    queryFn: () =>
-      listBibleNotes({
-        page,
-        per_page: 10,
-        verse_ref: debouncedVerseRef || undefined,
-        date_from: dateFrom || undefined,
-        date_to: dateTo || undefined,
-        search: debouncedSearch || undefined,
-      }),
+  const remote = useQuery({
+    queryKey: ['bible-notes', account, filters],
+    queryFn: () => listBibleNotes(filters),
+    enabled: !!account && online,
   })
+  const local = library.notes && searchBibleNoteLibrary(library.notes, filters)
+  const data = (online ? remote.data ?? local : local) ?? undefined
+  const isLoading = !data && (library.loading || (online && remote.isLoading))
 
   const queryClient = useQueryClient()
 
@@ -125,6 +118,12 @@ export default function BibleNotesPage() {
           </Link>
         </div>
       </div>
+
+      <p role="status" className="text-sm text-muted-foreground">
+        {library.ready ? 'Bible Notes available offline' :
+          library.failed || !online ? 'Bible Notes offline library is unavailable' :
+          'Preparing Bible Notes for offline use…'}
+      </p>
 
       {/* Filters */}
       <div className="hidden md:block">
@@ -216,6 +215,7 @@ export default function BibleNotesPage() {
                   size="icon"
                   className="absolute top-2 right-2 h-8 w-8 text-destructive opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity bg-card/80 z-10"
                   aria-label="Delete note"
+                  disabled={!online}
                   onClick={(e) => {
                     e.stopPropagation()
                     setDeleteId(note.id)
@@ -267,7 +267,7 @@ export default function BibleNotesPage() {
                           {getContentPreview(note.content, 260) || 'No content'}
                         </p>
                         <Button asChild variant="outline" size="sm" className="w-full sm:w-auto">
-                          <Link href={`/bible-notes/${note.id}`}>View Full Note</Link>
+                          <Link prefetch={false} href={`/bible-notes/${note.id}`}>View Full Note</Link>
                         </Button>
                       </div>
                     )}

@@ -7,12 +7,13 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(pocketbaseUrl).hostnam
   throw new Error('Run this workflow against a local test PocketBase database.')
 }
 
-async function signIn(page: Page) {
+async function signIn(page: Page, prepare?: (pb: PocketBase) => Promise<unknown>) {
   const pb = new PocketBase(pocketbaseUrl)
   const email = `bib8-${randomUUID()}@example.com`
   const password = randomUUID()
   await pb.collection('users').create({ email, password, passwordConfirm: password, name: 'Offline workflow' })
   await pb.collection('users').authWithPassword(email, password)
+  await prepare?.(pb)
 
   await page.goto('/login')
   await page.getByLabel('Email').fill(email)
@@ -24,10 +25,8 @@ async function signIn(page: Page) {
 
 test('recovers an offline Bible Note and syncs it once after a lost response', async ({ context, page }) => {
   const pb = await signIn(page)
-  await page.waitForFunction(async () =>
-    navigator.serviceWorker.controller &&
-    (await Promise.all(['/', '/bible-notes', '/bible-notes/new'].map((path) => caches.match(path)))).every(Boolean),
-  )
+  await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Bible Notes available offline$/ })).toBeVisible()
 
   await context.setOffline(true)
   await page.close()
@@ -106,6 +105,112 @@ test('recovers an offline Bible Note and syncs it once after a lost response', a
     content: '<p>Peter keeps his eyes on Jesus.</p>',
   })
   await expect(reopened.getByRole('link', { name: 'View saved note' })).toHaveAttribute('href', `/bible-notes/${notes[0].id}`)
+})
+
+test('finds and opens a never-viewed Bible Note after an offline launch', async ({ context, page }) => {
+  const pb = await signIn(page, (client) => client.collection('bible_notes').create({
+    title: 'A promise to remember',
+    date: '2026-10-01',
+    verse_refs: ['Genesis 12:2'],
+    content: '<p>A blessing for the nations.</p>',
+    user_id: client.authStore.record?.id,
+  }))
+  const note = await pb.collection('bible_notes').getFirstListItem('title = "A promise to remember"')
+  await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Bible Notes available offline$/ })).toBeVisible()
+  await context.setOffline(true)
+  await page.close()
+
+  const reopened = await context.newPage()
+  await reopened.goto('/bible-notes')
+  await reopened.getByPlaceholder('Search content...').fill('blessing for the nations')
+  await reopened.getByRole('button', { name: 'Expand note A promise to remember' }).click()
+  await reopened.getByRole('link', { name: 'View Full Note' }).click()
+  await expect(reopened).toHaveURL(new RegExp(`/bible-notes/${note.id}$`))
+  await expect(reopened.getByRole('heading', { name: 'A promise to remember' })).toBeVisible()
+  await expect(reopened.getByText('A blessing for the nations.', { exact: true })).toBeVisible()
+  await reopened.reload()
+  await expect(reopened.getByRole('heading', { name: 'A promise to remember' })).toBeVisible()
+
+  await reopened.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(reopened.getByLabel('Date', { exact: true })).toHaveValue('2026-10-01')
+  await expect(reopened.getByRole('button', { name: 'Remove Genesis 12:2' })).toBeVisible()
+  await reopened.getByLabel('Title', { exact: true }).fill('A promise for the nations')
+  await expect(reopened.getByRole('status').filter({ hasText: /^Local draft$/ })).toBeVisible()
+  await reopened.reload()
+  await expect(reopened.getByLabel('Title', { exact: true })).toHaveValue('A promise for the nations')
+
+  const save = reopened.getByRole('button', { name: 'Save Changes', exact: true })
+  const waiting = reopened.getByRole('status').filter({ hasText: /^Waiting to sync$/ })
+  await save.click()
+  await expect(waiting).toBeVisible()
+  await reopened.getByLabel('Title', { exact: true }).fill('A promise that reaches the nations')
+  await save.click()
+  await expect(save).toBeDisabled()
+  await expect(waiting).toBeVisible()
+  await reopened.getByLabel('Title', { exact: true }).fill('A thought for later')
+  await expect(reopened.getByText('Local draft', { exact: true })).toBeVisible()
+  await reopened.close()
+
+  const restored = await context.newPage()
+  await restored.goto(`/bible-notes/${note.id}`)
+  await expect(restored.getByLabel('Title', { exact: true })).toHaveValue('A thought for later')
+  await context.setOffline(false)
+  await expect(restored.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible()
+  expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('A promise that reaches the nations')
+  await expect(restored.getByLabel('Title', { exact: true })).toHaveValue('A thought for later')
+})
+
+test('keeps an offline edit for attention when the server note changed', async ({ page, context }) => {
+  const pb = await signIn(page, (client) => client.collection('bible_notes').create({
+    title: 'Original note',
+    date: '2026-10-01',
+    verse_refs: ['Genesis 12:2'],
+    content: '<p>A blessing for the nations.</p>',
+    user_id: client.authStore.record?.id,
+  }))
+  const note = await pb.collection('bible_notes').getFirstListItem('title = "Original note"')
+  await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Bible Notes available offline$/ })).toBeVisible()
+  await page.goto(`/bible-notes/${note.id}`)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await context.setOffline(true)
+  await page.getByLabel('Title', { exact: true }).fill('My queued edit')
+  await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Waiting to sync$/ })).toBeVisible()
+  await pb.collection('bible_notes').update(note.id, { title: 'Edit from another device' })
+  await context.setOffline(false)
+  await expect(page.getByRole('status').filter({ hasText: /^Needs attention$/ })).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('My queued edit')
+  expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('Edit from another device')
+})
+
+test('a stale open editor cannot submit against a newer revision synced by another tab', async ({ page, context }) => {
+  const pb = await signIn(page, (client) => client.collection('bible_notes').create({
+    title: 'Before either edit',
+    date: '2026-10-01',
+    verse_refs: ['Genesis 12:2'],
+    content: '<p>A blessing for the nations.</p>',
+    user_id: client.authStore.record?.id,
+  }))
+  const note = await pb.collection('bible_notes').getFirstListItem('title = "Before either edit"')
+  const url = `/bible-notes/${note.id}`
+  await page.goto(url)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+
+  const second = await context.newPage()
+  await second.goto(url)
+  await second.getByRole('button', { name: 'Edit', exact: true }).click()
+  await second.getByLabel('Title', { exact: true }).fill('A newer revision')
+  await second.getByRole('button', { name: 'Save Changes', exact: true }).click()
+  await expect(second.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible()
+  await second.close()
+
+  await page.getByLabel('Title', { exact: true }).fill('The stale editor changes')
+  await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Needs attention$/ })).toBeVisible()
+  expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('A newer revision')
 })
 
 test('an online Save submits immediately', async ({ page }) => {

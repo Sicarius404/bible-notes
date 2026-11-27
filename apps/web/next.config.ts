@@ -49,9 +49,24 @@ export default process.env.NODE_ENV === 'development'
             handler: 'NetworkFirst',
             options: {
               cacheName: BIBLE_NOTE_SHELL_CACHE,
+              // Shells are warmed by fetch and later served to document navigations.
+              matchOptions: { ignoreVary: true },
               plugins: [{
                 cacheWillUpdate: async ({ response }) =>
                   response.status === 200 && !response.redirected ? response : null,
+              }],
+            },
+          },
+          {
+            urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.mode === 'navigate' &&
+              /^\/bible-notes\/[a-z0-9]{15}$/.test(url.pathname),
+            handler: 'NetworkOnly',
+            options: {
+              plugins: [{
+                handlerDidError: async () => (await caches.match('/bible-notes/offline', {
+                  cacheName: 'bible-note-shell',
+                  ignoreVary: true,
+                })) ?? Response.error(),
               }],
             },
           },

@@ -101,6 +101,11 @@ export async function listBibleNotes(params?: BibleNoteSearchParams): Promise<{
   }
 }
 
+export async function downloadBibleNotes(options?: RecordOptions): Promise<BibleNote[]> {
+  const records = await getPocketBase().collection(COLLECTION).getFullList({ sort: 'id', ...options })
+  return records as unknown as BibleNote[]
+}
+
 /**
  * Get all unique verse references across all notes (for autocomplete).
  */
