@@ -27,6 +27,7 @@ import type { FilterConfig } from '@/components/navigation/filter-sheet'
 import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
 import { searchBibleNoteLibrary } from '@/lib/offline-bible-note-library'
 import { useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
+import { useAuth } from '@/components/providers/pocketbase-provider'
 
 const filterConfig: FilterConfig[] = [
   { key: 'verse_ref', label: 'Verse Reference', type: 'text' },
@@ -46,6 +47,8 @@ export default function BibleNotesPage() {
   const debouncedVerseRef = useDebounce(verseRef, 300)
   const account = useBibleNoteAccount()
   const online = useOnline()
+  const { isAuthenticated } = useAuth()
+  const canUseServer = online && isAuthenticated
   const library = useBibleNoteLibrary()
   const { data: edits } = useBibleNoteEdits()
   const localWork = Object.entries(edits ?? {}).filter(([, edit]) =>
@@ -60,11 +63,11 @@ export default function BibleNotesPage() {
   const remote = useQuery({
     queryKey: ['bible-notes', account, filters],
     queryFn: () => listBibleNotes(filters),
-    enabled: !!account && online,
+    enabled: !!account && canUseServer,
   })
   const local = library.notes && searchBibleNoteLibrary(library.notes, filters)
-  const data = (online ? remote.data ?? local : local) ?? undefined
-  const isLoading = !data && (library.loading || (online && remote.isLoading))
+  const data = (canUseServer ? remote.data ?? local : local) ?? undefined
+  const isLoading = !data && (library.loading || (canUseServer && remote.isLoading))
 
   const queryClient = useQueryClient()
 
@@ -126,7 +129,7 @@ export default function BibleNotesPage() {
 
       <p role="status" className="text-sm text-muted-foreground">
         {library.ready ? 'Bible Notes available offline' :
-          library.failed || !online ? 'Bible Notes offline library is unavailable' :
+          library.failed || !canUseServer ? 'Bible Notes offline library is unavailable' :
           'Preparing Bible Notes for offline use…'}
       </p>
       {localWork.length > 0 && (
@@ -234,7 +237,7 @@ export default function BibleNotesPage() {
                   size="icon"
                   className="absolute top-2 right-2 h-8 w-8 text-destructive opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity bg-card/80 z-10"
                   aria-label="Delete note"
-                  disabled={!online}
+                  disabled={!canUseServer}
                   onClick={(e) => {
                     e.stopPropagation()
                     setDeleteId(note.id)

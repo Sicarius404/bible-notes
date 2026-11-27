@@ -1,27 +1,104 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page, type Route } from '@playwright/test'
-import PocketBase from 'pocketbase'
+import PocketBase, { getTokenPayload } from 'pocketbase'
 
 const pocketbaseUrl = process.env.NEXT_PUBLIC_POCKETBASE_URL || 'http://127.0.0.1:8180'
 if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(pocketbaseUrl).hostname)) {
   throw new Error('Run this workflow against a local test PocketBase database.')
 }
 
-async function signIn(page: Page, prepare?: (pb: PocketBase) => Promise<unknown>) {
+async function testAccount() {
   const pb = new PocketBase(pocketbaseUrl)
   const email = `bib8-${randomUUID()}@example.com`
   const password = randomUUID()
   await pb.collection('users').create({ email, password, passwordConfirm: password, name: 'Offline workflow' })
   await pb.collection('users').authWithPassword(email, password)
-  await prepare?.(pb)
+  return { pb, email, password }
+}
 
+async function loginAs(page: Page, { email, password }: Pick<Awaited<ReturnType<typeof testAccount>>, 'email' | 'password'>) {
   await page.goto('/login')
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Sign In', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
-  return pb
 }
+
+async function signIn(page: Page, prepare?: (pb: PocketBase) => Promise<unknown>) {
+  const account = await testAccount()
+  await prepare?.(account.pb)
+  await loginAs(page, account)
+  return account.pb
+}
+
+test('recovers expired offline work and syncs only after the original account returns', async ({ page, context }) => {
+  const original = await testAccount()
+  const other = await testAccount()
+  const notes = original.pb.collection('bible_notes')
+  const note = await notes.create({
+    title: 'Private study note',
+    date: '2026-11-27',
+    verse_refs: ['John 14:27'],
+    content: '<p>Private observations.</p>',
+    user_id: original.pb.authStore.record?.id,
+  })
+  const notePath = `/bible-notes/${note.id}`
+  await loginAs(page, original)
+  await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Bible Notes available offline$/ })).toBeVisible()
+
+  await context.setOffline(true)
+  const { exp } = getTokenPayload(original.pb.authStore.token)
+  await page.clock.setFixedTime(new Date((Number(exp) + 60) * 1000))
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Sign in again to sync' })).toBeVisible()
+  await page.getByRole('button', { name: 'Expand note Private study note' }).click()
+  await page.getByRole('link', { name: 'View Full Note' }).click()
+  await expect(page.getByRole('link', { name: 'Sign in again to sync' })).toHaveAttribute(
+    'href', `/login?redirect=${encodeURIComponent(notePath)}`,
+  )
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByLabel('Title', { exact: true }).fill('Private queued edit')
+  await page.getByRole('button', { name: 'Save Changes' }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Waiting to sync$/ })).toBeVisible()
+  await page.getByLabel('Title', { exact: true }).fill('Private unsubmitted draft')
+  await expect(page.getByText('Local draft', { exact: true })).toBeVisible()
+
+  const writes: string[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/offline-save')) writes.push(request.url())
+  })
+  await context.setOffline(false)
+  await expect(page.getByRole('link', { name: 'Sign in again to sync' })).toBeVisible()
+  expect((await notes.getOne(note.id)).title).toBe('Private study note')
+  expect(writes).toHaveLength(0)
+
+  // A second open document must also hide the remembered account on sign-out.
+  await context.setOffline(true)
+  const remembered = await context.newPage()
+  await remembered.goto(notePath)
+  await expect(remembered.getByLabel('Title', { exact: true })).toHaveValue('Private unsubmitted draft')
+  await page.getByRole('button', { name: 'Sign Out', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in to Bible Notes' })).toBeVisible()
+  await expect(remembered.getByRole('heading', { name: 'Sign in to Bible Notes' })).toBeVisible()
+  await expect(remembered.getByText('Private unsubmitted draft')).toHaveCount(0)
+
+  await page.clock.setFixedTime(new Date())
+  await context.setOffline(false)
+  await loginAs(page, other)
+  await expect(remembered.getByRole('heading', { name: 'Note Not Found' })).toBeVisible()
+  await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()
+  await expect(page.getByText('No notes recorded yet')).toBeVisible()
+  expect(await other.pb.collection('bible_notes').getFullList()).toHaveLength(0)
+  expect((await notes.getOne(note.id)).title).toBe('Private study note')
+
+  await page.getByRole('button', { name: 'Sign Out', exact: true }).click()
+  await loginAs(page, original)
+  await page.goto(notePath)
+  await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible()
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Private unsubmitted draft')
+  expect((await notes.getOne(note.id)).title).toBe('Private queued edit')
+})
 
 test('recovers an offline Bible Note and syncs it once after a lost response', async ({ context, page }) => {
   const pb = await signIn(page)

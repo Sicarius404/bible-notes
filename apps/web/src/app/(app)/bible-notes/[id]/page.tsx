@@ -18,6 +18,7 @@ import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use
 import { useBibleNoteEdit, useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
 import { createBibleNoteId } from '@/lib/offline-bible-note-sync'
 import type { BibleNoteConflictChoice } from '@/lib/bible-note-conflict'
+import { useAuth } from '@/components/providers/pocketbase-provider'
 import Link from 'next/link'
 
 function subscribeToDocumentPath() {
@@ -42,6 +43,8 @@ function BibleNoteDetail({ id }: { id: string }) {
   const queryClient = useQueryClient()
   const account = useBibleNoteAccount()
   const online = useOnline()
+  const { isAuthenticated } = useAuth()
+  const canUseServer = online && isAuthenticated
   const library = useBibleNoteLibrary()
   const edits = useBibleNoteEdits()
   const [editing, setEditing] = useState<BibleNote>()
@@ -55,10 +58,10 @@ function BibleNoteDetail({ id }: { id: string }) {
   const remote = useQuery({
     queryKey: ['bible-note', account, id],
     queryFn: () => getBibleNote(id),
-    enabled: !!account && online && !originalDeleted,
+    enabled: !!account && canUseServer && !originalDeleted,
   })
   const downloaded = library.notes?.find((note) => note.id === id)
-  const note = originalDeleted ? localEdit?.base : (online ? remote.data : undefined) ?? downloaded ?? localEdit?.base
+  const note = originalDeleted ? localEdit?.base : (canUseServer ? remote.data : undefined) ?? downloaded ?? localEdit?.base
   const localWork = !!(localEdit?.queued || localEdit?.draft)
   const recoveredBase = localEdit?.draftBase ?? localEdit?.base
   if (!editing && !editorClosed && localWork && recoveredBase) setEditing(recoveredBase)
@@ -97,7 +100,7 @@ function BibleNoteDetail({ id }: { id: string }) {
   }
 
   if (!note) {
-    if (library.loading || edits.isLoading || (online && remote.isLoading)) {
+    if (library.loading || edits.isLoading || (canUseServer && remote.isLoading)) {
       return <p role="status">Opening Bible Note…</p>
     }
     return (
@@ -135,7 +138,7 @@ function BibleNoteDetail({ id }: { id: string }) {
             }}>
               <Pencil className="h-4 w-4 mr-2" /> Edit
             </Button>
-            <Button variant="destructive" disabled={!online} onClick={() => setIsDeleteDialogOpen(true)}>
+            <Button variant="destructive" disabled={!canUseServer} onClick={() => setIsDeleteDialogOpen(true)}>
               <Trash2 className="h-4 w-4 mr-2" /> Delete
             </Button>
           </div>

@@ -3,18 +3,39 @@
 import { createContext, useContext, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react'
 import { getPocketBase } from '@bible-notes/pocketbase-client'
 import type { AuthUser } from '@bible-notes/pocketbase-client'
-import type PocketBase from 'pocketbase'
-import { logIn, logOut, signUp } from '@bible-notes/pocketbase-client'
+import { getTokenPayload, type default as PocketBase } from 'pocketbase'
+import { logIn, signUp } from '@bible-notes/pocketbase-client'
 
 type AuthContextType = {
   user: AuthUser | null
   isAuthenticated: boolean
+  hydrated: boolean
   login: (email: string, password: string) => Promise<AuthUser>
   signup: (email: string, password: string, name?: string) => Promise<AuthUser>
   logout: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | null>(null)
+const subscribeHydration = () => () => {}
+
+function subscribeSession(pb: PocketBase, onChange: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const check = () => {
+    clearTimeout(timer)
+    const { exp } = getTokenPayload(pb.authStore.token)
+    if (typeof exp === 'number' && pb.authStore.isValid) {
+      timer = setTimeout(check, Math.min(Math.max(1, exp * 1000 - Date.now()), 2_147_483_647))
+    }
+    onChange()
+  }
+  const unsubscribe = pb.authStore.onChange(check, true)
+  window.addEventListener('focus', check)
+  return () => {
+    unsubscribe()
+    clearTimeout(timer)
+    window.removeEventListener('focus', check)
+  }
+}
 
 export function useAuth() {
   const context = useContext(AuthContext)
@@ -79,6 +100,12 @@ export function PocketBaseProvider({ children }: { children: React.ReactNode }) 
     () => snapshotUser(pb),
     () => null
   )
+  const hydrated = useSyncExternalStore(subscribeHydration, () => true, () => false)
+  const isAuthenticated = useSyncExternalStore(
+    useCallback((onChange: () => void) => subscribeSession(pb, onChange), [pb]),
+    () => pb.authStore.isValid && !!pb.authStore.record,
+    () => false,
+  )
 
   // Sync auth state to the cookie for the middleware (external system).
   useEffect(() => {
@@ -98,17 +125,19 @@ export function PocketBaseProvider({ children }: { children: React.ReactNode }) 
   }, [])
 
   const logout = useCallback(async () => {
-    await logOut()
-    syncAuthToCookie(getPocketBase())
-  }, [])
+    // Keep the client instance that supplies the auth-store subscription.
+    pb.authStore.clear()
+    syncAuthToCookie(pb)
+  }, [pb])
 
   const contextValue = useMemo(() => ({
     user,
-    isAuthenticated: !!user,
+    isAuthenticated,
+    hydrated,
     login,
     signup: signupFn,
     logout,
-  }), [user, login, signupFn, logout])
+  }), [user, isAuthenticated, hydrated, login, signupFn, logout])
 
   return (
     <AuthContext.Provider value={contextValue}>

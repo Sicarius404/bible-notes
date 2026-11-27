@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useAuth } from '@/components/providers/pocketbase-provider'
 import { createBibleNote, getBibleNote, getPocketBase } from '@bible-notes/pocketbase-client'
 import type { BibleNote } from '@bible-notes/shared'
 import { ClientResponseError } from 'pocketbase'
@@ -113,6 +114,7 @@ export function useBibleNoteEdit(note: BibleNote | undefined) {
 }
 
 export function useSyncBibleNoteEdits() {
+  const { isAuthenticated } = useAuth()
   const { data, update } = useBibleNoteEdits()
   const account = useBibleNoteAccount()
   const online = useOnline()
@@ -121,7 +123,7 @@ export function useSyncBibleNoteEdits() {
   const pending = Object.values(data ?? {}).some((edit) => edit.queued && !edit.needsAttention)
 
   useEffect(() => {
-    if (!pending || !online || !account) return
+    if (!pending || !online || !account || !isAuthenticated) return
     const sync = async () => {
       if (active.current.has(account)) return
       const pb = getPocketBase()
@@ -213,7 +215,7 @@ export function useSyncBibleNoteEdits() {
       window.removeEventListener('focus', resume)
       window.clearInterval(interval)
     }
-  }, [account, client, data, online, pending, update])
+  }, [account, client, data, isAuthenticated, online, pending, update])
 }
 
 async function rememberBibleNote(client: QueryClient, account: string, previousId: string, note: BibleNote | null) {

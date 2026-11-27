@@ -33,7 +33,7 @@ export function bibleNoteLibraryKey(account: string) {
 const shellKey = ['bible-note-shell']
 
 export function useBibleNoteLibrary(): { notes: BibleNote[] | null; loading: boolean; ready: boolean; failed: boolean } {
-  const { user } = useAuth()
+  const { user, isAuthenticated } = useAuth()
   const account = useBibleNoteAccount()
   const online = useOnline()
   const client = useQueryClient()
@@ -63,7 +63,7 @@ export function useBibleNoteLibrary(): { notes: BibleNote[] | null; loading: boo
       client.setQueryData(bibleNoteLibraryKey(account), snapshot)
       return true
     },
-    enabled: !!account && online && getPocketBase().authStore.isValid,
+    enabled: !!account && online && isAuthenticated,
     refetchOnReconnect: 'always',
     refetchOnWindowFocus: true,
   })

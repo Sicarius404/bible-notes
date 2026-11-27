@@ -1,12 +1,27 @@
 'use client'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ThemeProvider } from 'next-themes'
-import { PocketBaseProvider } from './pocketbase-provider'
+import { PocketBaseProvider, useAuth } from './pocketbase-provider'
 import { BibleNoteSyncProvider } from './bible-note-sync-provider'
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+      <PocketBaseProvider>
+        <AccountQueries>{children}</AccountQueries>
+      </PocketBaseProvider>
+    </ThemeProvider>
+  )
+}
+
+function AccountQueries({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth()
+  return <AccountQueryClient key={user?.id ?? 'signed-out'}>{children}</AccountQueryClient>
+}
+
+function AccountQueryClient({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => new QueryClient({
     defaultOptions: {
       queries: {
@@ -19,14 +34,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
       },
     },
   }))
+  useEffect(() => () => queryClient.clear(), [queryClient])
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-        <PocketBaseProvider>
-          <BibleNoteSyncProvider>{children}</BibleNoteSyncProvider>
-        </PocketBaseProvider>
-      </ThemeProvider>
+      <BibleNoteSyncProvider>{children}</BibleNoteSyncProvider>
     </QueryClientProvider>
   )
 }

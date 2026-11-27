@@ -33,6 +33,7 @@ export function BibleNoteSyncProvider({ children }: { children: React.ReactNode 
 }
 
 function AccountBibleNoteSync({ children, userId }: { children: React.ReactNode; userId: string }) {
+  const { isAuthenticated } = useAuth()
   const [creation, setCreation] = useState<BibleNoteCreation>()
   const [storageError, setStorageError] = useState(false)
   const [localWriteError, setLocalWriteError] = useState(false)
@@ -118,11 +119,12 @@ function AccountBibleNoteSync({ children, userId }: { children: React.ReactNode;
 
   const waiting = !!creation?.queued && !creation.needsAttention
   useEffect(() => {
-    if (!waiting) return
+    if (!waiting || !isAuthenticated) return
+    void sync()
     // PocketBase can recover without any change to the device's network status.
     const retry = window.setInterval(() => { void sync() }, 10_000)
     return () => window.clearInterval(retry)
-  }, [sync, waiting])
+  }, [isAuthenticated, sync, waiting])
 
   const saveDraft = useCallback(async (values: BibleNoteValues) => {
     const current = await accessCreation((latest) => ({ ...latest, draft: values }))

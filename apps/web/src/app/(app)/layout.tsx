@@ -57,7 +57,7 @@ function NavContent({ onClick }: { onClick?: () => void }) {
   const handleLogout = async () => {
     await logout()
     onClick?.()
-    router.push('/login')
+    if (navigator.onLine) router.push('/login')
   }
 
   return (
@@ -90,7 +90,25 @@ function NavContent({ onClick }: { onClick?: () => void }) {
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const { user, hydrated, isAuthenticated } = useAuth()
+  const pathname = usePathname()
+  if (!hydrated) return null
+  if (!user) {
+    return (
+      <main className="mx-auto max-w-md p-6">
+        <h1 className="text-xl font-semibold">Sign in to Bible Notes</h1>
+        <Link href={`/login?redirect=${encodeURIComponent(pathname)}`} className="text-primary underline">
+          Sign in
+        </Link>
+      </main>
+    )
+  }
+  return <SignedInLayout sessionExpired={!isAuthenticated}>{children}</SignedInLayout>
+}
+
+function SignedInLayout({ children, sessionExpired }: { children: React.ReactNode; sessionExpired: boolean }) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
+  const pathname = usePathname()
   usePrepareBibleNoteLibrary()
   useSyncBibleNoteEdits()
 
@@ -123,6 +141,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       {/* Main content */}
       <main className="flex-1 min-w-0 md:pl-64 pt-[calc(env(safe-area-inset-top)+4rem)] md:pt-0 min-h-screen">
         <div className="max-w-4xl mx-auto p-6 animate-in fade-in duration-500">
+          {sessionExpired && (
+            <p role="status" className="mb-4 text-sm text-muted-foreground">
+              Session expired. Your offline work is available.{' '}
+              <Link href={`/login?redirect=${encodeURIComponent(pathname)}`} className="text-primary underline">
+                Sign in again to sync
+              </Link>
+            </p>
+          )}
           {children}
         </div>
       </main>
