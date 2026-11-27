@@ -128,9 +128,7 @@ export default function BibleNotesPage() {
       </div>
 
       <p role="status" className="text-sm text-muted-foreground">
-        {library.ready ? 'Bible Notes available offline' :
-          library.failed || !canUseServer ? 'Bible Notes offline library is unavailable' :
-          'Preparing Bible Notes for offline use…'}
+        {library.status}
       </p>
       {localWork.length > 0 && (
         <section className="space-y-2">

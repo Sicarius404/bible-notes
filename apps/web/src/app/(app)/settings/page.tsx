@@ -9,11 +9,13 @@ import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Download, Upload, CheckCircle2, AlertCircle } from 'lucide-react'
 import { InstallInstructions } from '@/components/pwa/install-instructions'
+import { useBibleNoteLibrary } from '@/hooks/use-bible-note-library'
 
 export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const queryClient = useQueryClient()
+  const library = useBibleNoteLibrary()
 
   const exportMutation = useMutation({
     mutationFn: exportAllData,
@@ -85,6 +87,41 @@ export default function SettingsPage() {
       </div>
 
       <InstallInstructions />
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Offline library downloads</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <fieldset className="space-y-2">
+            <legend className="mb-2 text-sm font-medium">Download over</legend>
+            <label className="flex items-center gap-3">
+              <input type="radio" name="library-download" checked={library.policy.preference === 'any'}
+                onChange={() => library.policy.setPreference('any')} />
+              Wi-Fi and mobile data
+            </label>
+            <label className="flex items-center gap-3">
+              <input type="radio" name="library-download" checked={library.policy.preference === 'wifi-only'}
+                onChange={() => library.policy.setPreference('wifi-only')} />
+              Wi-Fi only
+            </label>
+          </fieldset>
+          <p role="status" className="text-sm text-muted-foreground">{library.status}</p>
+          {library.policy.access === 'wait-for-wifi' && (
+            <p className="text-sm text-muted-foreground">Connect to Wi-Fi to download or refresh your library.</p>
+          )}
+          {library.policy.access === 'manual' && (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                Your browser can’t tell whether you’re on Wi-Fi. Connect to Wi-Fi first, then select Download now.
+              </p>
+              <Button type="button" disabled={!library.canDownloadNow} onClick={() => { void library.downloadNow() }}>
+                Download now
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Export */}
       <Card>

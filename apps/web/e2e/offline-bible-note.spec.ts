@@ -31,6 +31,62 @@ async function signIn(page: Page, prepare?: (pb: PocketBase) => Promise<unknown>
   return account.pb
 }
 
+test('Wi-Fi only gates library transfers while a cellular Save still syncs', async ({ page, context }) => {
+  await context.addInitScript(() => {
+    const connection = Object.assign(new EventTarget(), { type: 'cellular' })
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: connection })
+    window.addEventListener('fixture-network-type', (event) => {
+      connection.type = (event as CustomEvent<string>).detail
+      connection.dispatchEvent(new Event('change'))
+    })
+  })
+  let downloads = 0
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (request.method() === 'GET' && url.pathname === '/api/collections/bible_notes/records' &&
+      url.searchParams.has('skipTotal')) downloads++
+  })
+  const ready = page.getByRole('status').filter({ hasText: /^Bible Notes available offline$/ })
+  await signIn(page)
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await expect(page.getByRole('radio', { name: 'Wi-Fi and mobile data' })).toBeChecked()
+  await expect(ready).toBeVisible()
+  expect(downloads).toBeGreaterThan(0)
+  await page.getByRole('radio', { name: 'Wi-Fi only' }).check()
+  await page.getByRole('button', { name: 'Sign Out', exact: true }).click()
+
+  const second = await testAccount()
+  downloads = 0
+  await loginAs(page, second)
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await expect(page.getByRole('radio', { name: 'Wi-Fi only' })).toBeChecked()
+  await expect(page.getByRole('status').filter({ hasText: /^Waiting for Wi-Fi to download Bible Notes$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Download now' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Home', exact: true }).click()
+  await page.getByRole('link', { name: 'New Note', exact: true }).click()
+  await page.getByLabel('Title', { exact: true }).fill('Submitted over cellular')
+  await page.getByLabel('Verse References').fill('John 3:16')
+  await page.getByLabel('Verse References').press('Enter')
+  await page.getByRole('textbox', { name: 'Write your notes here...' }).fill('Cellular save.')
+  await page.getByRole('button', { name: 'Save Note', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible()
+  expect(await second.pb.collection('bible_notes').getFullList()).toHaveLength(1)
+  expect(downloads).toBe(0)
+
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-network-type', { detail: 'unknown' })))
+  await expect(page.getByText(/Connect to Wi-Fi first/)).toBeVisible()
+  await expect(ready).toHaveCount(0)
+  expect(downloads).toBe(0)
+  await page.getByRole('button', { name: 'Download now' }).click()
+  await expect(ready).toBeVisible()
+  const manualDownloads = downloads
+  expect(manualDownloads).toBeGreaterThan(0)
+
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-network-type', { detail: 'wifi' })))
+  await expect.poll(() => downloads).toBeGreaterThan(manualDownloads)
+})
+
 test('recovers expired offline work and syncs only after the original account returns', async ({ page, context }) => {
   const original = await testAccount()
   const other = await testAccount()

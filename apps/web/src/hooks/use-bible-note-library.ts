@@ -1,12 +1,13 @@
 'use client'
 
 import { useEffect, useSyncExternalStore } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { CancelledError, useQuery, useQueryClient } from '@tanstack/react-query'
 import { downloadBibleNotes, getPocketBase } from '@bible-notes/pocketbase-client'
 import type { BibleNote } from '@bible-notes/shared'
 import { useAuth } from '@/components/providers/pocketbase-provider'
 import { prepareBibleNoteShell } from '@/lib/bible-note-shell'
 import { accessBibleNoteLibrary } from '@/lib/offline-bible-note-storage'
+import { currentLibraryDownloadAccess, subscribeLibraryDownloadConditions, useLibraryDownloadPolicy } from './use-library-download-policy'
 
 function subscribeOnline(onChange: () => void) {
   window.addEventListener('online', onChange)
@@ -32,11 +33,13 @@ export function bibleNoteLibraryKey(account: string) {
 
 const shellKey = ['bible-note-shell']
 
-export function useBibleNoteLibrary(): { notes: BibleNote[] | null; loading: boolean; ready: boolean; failed: boolean } {
+export function useBibleNoteLibrary() {
   const { user, isAuthenticated } = useAuth()
   const account = useBibleNoteAccount()
   const online = useOnline()
+  const policy = useLibraryDownloadPolicy()
   const client = useQueryClient()
+  const canDownload = !!account && online && isAuthenticated
 
   const local = useQuery({
     queryKey: bibleNoteLibraryKey(account),
@@ -45,13 +48,29 @@ export function useBibleNoteLibrary(): { notes: BibleNote[] | null; loading: boo
     networkMode: 'always',
     staleTime: Infinity,
   })
-  const download = useQuery({
-    queryKey: ['bible-notes', 'download', account],
-    queryFn: async ({ signal }) => {
-      const token = getPocketBase().authStore.token
-      const notes = await downloadBibleNotes({ requestKey: null, signal, headers: { Authorization: token } })
-      if (getPocketBase().authStore.record?.id !== user?.id || notes.some((note) => note.user_id !== user?.id)) {
-        throw new Error('The Bible Notes account changed during the download.')
+  const fetchLibrary = async (signal: AbortSignal, access: 'automatic' | 'manual') => {
+    const pb = getPocketBase()
+    const token = pb.authStore.token
+    const request = new AbortController()
+    const abort = () => request.abort()
+    const check = () => {
+      if (!navigator.onLine || currentLibraryDownloadAccess() !== access || !pb.authStore.isValid ||
+        pb.authStore.token !== token || pb.authStore.record?.id !== user?.id) abort()
+    }
+    const unsubscribe = subscribeLibraryDownloadConditions(check)
+    const unsubscribeAuth = pb.authStore.onChange(check)
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    try {
+      check()
+      request.signal.throwIfAborted()
+      const notes = await downloadBibleNotes({
+        requestKey: null, signal: request.signal, headers: { Authorization: token },
+      })
+      check()
+      request.signal.throwIfAborted()
+      if (notes.some((note) => note.user_id !== user?.id)) {
+        throw new Error('The download returned notes for a different account.')
       }
       const snapshot = await accessBibleNoteLibrary(account, (current) => {
         const existing = new Map(current?.map((note) => [note.id, note]))
@@ -62,10 +81,27 @@ export function useBibleNoteLibrary(): { notes: BibleNote[] | null; loading: boo
       })
       client.setQueryData(bibleNoteLibraryKey(account), snapshot)
       return true
-    },
-    enabled: !!account && online && isAuthenticated,
+    } catch (error) {
+      if (request.signal.aborted) throw new CancelledError({ revert: true })
+      throw error
+    } finally {
+      unsubscribe()
+      unsubscribeAuth()
+      signal.removeEventListener('abort', abort)
+    }
+  }
+  const download = useQuery({
+    queryKey: ['bible-notes', 'download', account],
+    queryFn: ({ signal }) => fetchLibrary(signal, 'automatic'),
+    enabled: canDownload && policy.access === 'automatic',
     refetchOnReconnect: 'always',
     refetchOnWindowFocus: true,
+  })
+  const manual = useQuery({
+    queryKey: ['bible-notes', 'manual-download', account],
+    queryFn: ({ signal }) => fetchLibrary(signal, 'manual'),
+    enabled: false,
+    retry: false,
   })
   const shell = useQuery({
     queryKey: shellKey,
@@ -75,11 +111,25 @@ export function useBibleNoteLibrary(): { notes: BibleNote[] | null; loading: boo
     staleTime: Infinity,
   })
 
+  const ready = !!account && Array.isArray(local.data) && shell.data === true
+  const fetching = download.isFetching || manual.isFetching
+  const failed = local.isError || shell.isError ||
+    (policy.access === 'automatic' && download.isError) || (policy.access === 'manual' && manual.isError)
+  const status = ready ? 'Bible Notes available offline'
+    : !canDownload ? 'Bible Notes offline library is unavailable'
+      : fetching ? 'Preparing Bible Notes for offline use…'
+        : failed ? 'Couldn’t prepare Bible Notes for offline use'
+          : policy.access === 'wait-for-wifi' ? 'Waiting for Wi-Fi to download Bible Notes'
+            : policy.access === 'manual' && !manual.isSuccess ? 'Waiting for you to start the Bible Notes download'
+              : 'Preparing Bible Notes for offline use…'
+
   return {
     notes: local.data ?? null,
     loading: !!account && local.isPending,
-    ready: !!account && Array.isArray(local.data) && shell.data === true,
-    failed: local.isError || (!local.data && download.isError) || shell.isError,
+    status,
+    policy,
+    canDownloadNow: canDownload && policy.access === 'manual' && !fetching,
+    downloadNow: () => manual.refetch({ cancelRefetch: false }),
   }
 }
 
