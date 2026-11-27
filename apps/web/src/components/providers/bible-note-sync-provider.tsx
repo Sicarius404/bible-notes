@@ -6,7 +6,7 @@ import { createBibleNote, getBibleNote, getPocketBase } from '@bible-notes/pocke
 import { ClientResponseError } from 'pocketbase'
 import { useAuth } from './pocketbase-provider'
 import { accessBibleNoteCreation, type BibleNoteCreation } from '@/lib/offline-bible-note-storage'
-import { syncBibleNoteCreate, type BibleNoteValues } from '@/lib/offline-bible-note-sync'
+import { createBibleNoteId, syncBibleNoteCreate, type BibleNoteValues } from '@/lib/offline-bible-note-sync'
 
 type BibleNoteSync = {
   creation: BibleNoteCreation | undefined
@@ -130,10 +130,7 @@ function AccountBibleNoteSync({ children, userId }: { children: React.ReactNode;
   }, [accessCreation])
 
   const submit = useCallback(async (values: BibleNoteValues) => {
-    // PocketBase's primary key accepts 15 lowercase alphanumeric characters.
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(15)), (byte) =>
-      (byte % 36).toString(36),
-    ).join('')
+    const id = createBibleNoteId()
     const revision = crypto.randomUUID()
     const current = await accessCreation((latest) => {
       // An attempted create may already exist. Preserve its submitted version

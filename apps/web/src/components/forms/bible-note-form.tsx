@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -23,10 +23,12 @@ const formSchema = bibleNoteSchema.extend({
 
 type FormData = z.infer<typeof formSchema>
 
+export type BibleNoteDraftControl = { flushDraft: () => Promise<boolean> }
+
 type BibleNoteFormProps = {
   initialValues: BibleNoteValues
-  saveDraft: (values: BibleNoteValues) => Promise<void>
-  submit: (values: BibleNoteValues) => Promise<void>
+  saveDraft: (values: BibleNoteValues) => Promise<void | boolean>
+  submit: (values: BibleNoteValues) => Promise<void | boolean>
   hasDraft: boolean
   queued: boolean
   attempted: boolean
@@ -36,13 +38,18 @@ type BibleNoteFormProps = {
   submitLabel: string
   onClose?: () => void
   savedHref?: string
+  draftControl?: Ref<BibleNoteDraftControl>
+  resolving?: boolean
+  saveDraftImmediately?: boolean
 }
 
 export default function BibleNoteForm({
   initialValues, saveDraft, submit, hasDraft, queued, attempted, synced,
-  needsAttention, storageError, submitLabel, onClose, savedHref,
+  needsAttention, storageError, submitLabel, onClose, savedHref, draftControl, resolving, saveDraftImmediately,
 }: BibleNoteFormProps) {
   const autosave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const pendingDraft = useRef<BibleNoteValues | undefined>(undefined)
+  const writingDraft = useRef<Promise<void | boolean> | undefined>(undefined)
 
   const {
     register,
@@ -63,25 +70,44 @@ export default function BibleNoteForm({
   })
   const detectedVerses = extractVerseRefs(content).filter((ref) => !verseRefs.includes(ref))
 
+  const flushDraft = useCallback(async () => {
+    clearTimeout(autosave.current)
+    const values = pendingDraft.current
+    if (!values) return (await writingDraft.current) !== false
+
+    pendingDraft.current = undefined
+    const write = saveDraft(values)
+    writingDraft.current = write
+    const saved = (await write) !== false
+    if (!saved && writingDraft.current === write && !pendingDraft.current) pendingDraft.current = values
+    return saved
+  }, [saveDraft])
+
+  useImperativeHandle(draftControl, () => ({ flushDraft }), [flushDraft])
+
   useEffect(() => {
     const unsubscribe = subscribe({
       formState: { values: true },
       callback: ({ values, name }) => {
         if (!name) return
         clearTimeout(autosave.current)
-        autosave.current = setTimeout(() => { void saveDraft(values) }, 350)
+        pendingDraft.current = values
+        // A replacement may finish and close this editor at any time.
+        if (saveDraftImmediately) void flushDraft()
+        else autosave.current = setTimeout(() => { void flushDraft() }, 350)
       },
     })
     return () => {
       unsubscribe()
       clearTimeout(autosave.current)
     }
-  }, [saveDraft, subscribe])
+  }, [flushDraft, saveDraftImmediately, subscribe])
 
   const onSubmit = async (data: FormData) => {
     clearTimeout(autosave.current)
-    await submit(data)
-    reset(data, { keepValues: true })
+    pendingDraft.current = undefined
+    writingDraft.current = undefined
+    if ((await submit(data)) !== false) reset(data, { keepValues: true })
   }
 
   const handleAddVerse = () => {
@@ -109,7 +135,13 @@ export default function BibleNoteForm({
     : ''
 
   return (
-    <form method="post" onSubmit={(event) => { void handleSubmit(onSubmit)(event) }} className="space-y-6">
+    <form
+      method="post"
+      onSubmit={(event) => { void handleSubmit(onSubmit)(event) }}
+      inert={resolving}
+      aria-busy={resolving}
+      className="space-y-6"
+    >
       <Card className="border-primary/20 shadow-md bg-card/60 backdrop-blur-sm">
         <CardHeader>
           <CardTitle>Note Details</CardTitle>

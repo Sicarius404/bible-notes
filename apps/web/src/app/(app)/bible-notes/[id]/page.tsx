@@ -1,12 +1,13 @@
 'use client'
 
-import { use, useState, useSyncExternalStore } from 'react'
+import { use, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
 import { getBibleNote, deleteBibleNote } from '@bible-notes/pocketbase-client'
 import { verseToUrl, toDateInputValue, type BibleNote } from '@bible-notes/shared'
-import BibleNoteForm from '@/components/forms/bible-note-form'
+import BibleNoteForm, { type BibleNoteDraftControl } from '@/components/forms/bible-note-form'
+import BibleNoteConflict from '@/components/forms/bible-note-conflict'
 import DeleteDialog from '@/components/delete-dialog'
 import HtmlContent from '@/components/content/html-content'
 import { Button } from '@/components/ui/button'
@@ -15,6 +16,8 @@ import { Badge } from '@/components/ui/badge'
 import { Pencil, Trash2, ArrowLeft, ExternalLink } from 'lucide-react'
 import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
 import { useBibleNoteEdit, useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
+import { createBibleNoteId } from '@/lib/offline-bible-note-sync'
+import type { BibleNoteConflictChoice } from '@/lib/bible-note-conflict'
 import Link from 'next/link'
 
 function subscribeToDocumentPath() {
@@ -44,20 +47,23 @@ function BibleNoteDetail({ id }: { id: string }) {
   const [editing, setEditing] = useState<BibleNote>()
   const [editorClosed, setEditorClosed] = useState(false)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
+  const [resolving, setResolving] = useState(false)
+  const draftControl = useRef<BibleNoteDraftControl>(null)
+  const localEdit = edits.data?.[id]
+  const originalDeleted = !!localEdit?.originalDeleted
 
   const remote = useQuery({
     queryKey: ['bible-note', account, id],
     queryFn: () => getBibleNote(id),
-    enabled: !!account && online,
+    enabled: !!account && online && !originalDeleted,
   })
-  const localEdit = edits.data?.[id]
   const downloaded = library.notes?.find((note) => note.id === id)
-  const note = (online ? remote.data : undefined) ?? downloaded ?? localEdit?.base
+  const note = originalDeleted ? localEdit?.base : (online ? remote.data : undefined) ?? downloaded ?? localEdit?.base
   const localWork = !!(localEdit?.queued || localEdit?.draft)
   const recoveredBase = localEdit?.draftBase ?? localEdit?.base
   if (!editing && !editorClosed && localWork && recoveredBase) setEditing(recoveredBase)
   const base = editing ?? (localWork ? recoveredBase : note)
-  const isEditing = !editorClosed && !!(editing || localWork)
+  const isEditing = !editorClosed && (originalDeleted ? localWork : !!(editing || localWork))
   const sync = useBibleNoteEdit(base)
 
   const deleteMutation = useMutation({
@@ -67,6 +73,28 @@ function BibleNoteDetail({ id }: { id: string }) {
       router.push('/bible-notes')
     },
   })
+
+  const closeEditor = () => {
+    sync.resetEditorSession()
+    setEditing(undefined)
+    setEditorClosed(true)
+  }
+
+  const choose = async (kind: BibleNoteConflictChoice['kind']) => {
+    const token = localEdit?.conflict?.token
+    if (!token || resolving) return
+    setResolving(true)
+    try {
+      if (await draftControl.current?.flushDraft() === false) return
+      const choice: BibleNoteConflictChoice = kind === 'save-as-new'
+        ? { kind, id: createBibleNoteId(), revision: crypto.randomUUID() }
+        : kind === 'keep-local' ? { kind, revision: crypto.randomUUID() } : { kind }
+      const result = await sync.resolve(token, choice)
+      if (result && !result.draft && (kind === 'keep-server' || kind === 'keep-deletion')) closeEditor()
+    } finally {
+      setResolving(false)
+    }
+  }
 
   if (!note) {
     if (library.loading || edits.isLoading || (online && remote.isLoading)) {
@@ -88,15 +116,18 @@ function BibleNoteDetail({ id }: { id: string }) {
             <Link href="/bible-notes" aria-label="Back to notes"><ArrowLeft className="h-4 w-4" /></Link>
           </Button>
           <div>
-            <h2 className="text-2xl font-semibold">{isEditing ? 'Edit Note' : note.title}</h2>
-            {!isEditing && (
+            <h2 className="text-2xl font-semibold">
+              {originalDeleted ? (isEditing ? 'Local draft from a deleted note' : 'Bible Note deleted')
+                : isEditing ? 'Edit Note' : note.title}
+            </h2>
+            {!isEditing && !originalDeleted && (
               <p className="text-muted-foreground text-sm">
                 {format(parseISO(note.date), 'MMMM d, yyyy')} &middot; {note.verse_refs.length} verse{note.verse_refs.length !== 1 ? 's' : ''} referenced
               </p>
             )}
           </div>
         </div>
-        {!isEditing && (
+        {!isEditing && !originalDeleted && (
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={() => {
               setEditing(localWork ? recoveredBase : note)
@@ -110,6 +141,17 @@ function BibleNoteDetail({ id }: { id: string }) {
           </div>
         )}
       </div>
+      {localEdit?.conflict && localEdit.queued && (
+        <BibleNoteConflict
+          queued={localEdit.queued.values}
+          server={localEdit.conflict.server}
+          resolving={resolving}
+          choose={(kind) => { void choose(kind) }}
+        />
+      )}
+      {!isEditing && originalDeleted && localWork && (
+        <Button variant="outline" onClick={() => setEditorClosed(false)}>Open local draft</Button>
+      )}
       {isEditing && base && !sync.loading ? (
         <BibleNoteForm
           initialValues={localEdit?.draft ?? localEdit?.queued?.values ?? {
@@ -127,12 +169,18 @@ function BibleNoteDetail({ id }: { id: string }) {
           needsAttention={!!localEdit?.needsAttention}
           synced={!!localEdit?.syncedSession}
           storageError={sync.storageError}
-          submitLabel="Save Changes"
-          onClose={() => {
-            setEditing(undefined)
-            setEditorClosed(true)
-          }}
+          submitLabel={originalDeleted ? 'Save as a new note' : 'Save Changes'}
+          onClose={closeEditor}
+          draftControl={draftControl}
+          resolving={resolving}
+          saveDraftImmediately={!!localEdit?.queued?.create}
         />
+      ) : originalDeleted ? (
+        localEdit?.replacementId && (
+          <Link href={`/bible-notes/${localEdit.replacementId}`} className="text-primary underline">
+            Open saved note
+          </Link>
+        )
       ) : (
         <Card className="shadow-sm border-border/50 bg-card/80 backdrop-blur-sm">
           <CardContent className="p-6 md:p-8 space-y-6">
@@ -163,7 +211,7 @@ function BibleNoteDetail({ id }: { id: string }) {
       {!isEditing && localEdit && (
         <p role="status" className="text-sm text-muted-foreground">
           {localEdit.needsAttention ? 'Needs attention' : localEdit.queued ? 'Waiting to sync'
-            : localEdit.draft ? 'Local draft' : localEdit.syncedSession ? 'Synced' : ''}
+            : localEdit.draft ? 'Local draft' : localEdit.syncedSession || localEdit.replacementId ? 'Synced' : ''}
         </p>
       )}
       <DeleteDialog

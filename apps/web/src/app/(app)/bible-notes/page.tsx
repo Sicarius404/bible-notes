@@ -26,6 +26,7 @@ import DeleteDialog from '@/components/delete-dialog'
 import type { FilterConfig } from '@/components/navigation/filter-sheet'
 import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
 import { searchBibleNoteLibrary } from '@/lib/offline-bible-note-library'
+import { useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
 
 const filterConfig: FilterConfig[] = [
   { key: 'verse_ref', label: 'Verse Reference', type: 'text' },
@@ -46,6 +47,10 @@ export default function BibleNotesPage() {
   const account = useBibleNoteAccount()
   const online = useOnline()
   const library = useBibleNoteLibrary()
+  const { data: edits } = useBibleNoteEdits()
+  const localWork = Object.entries(edits ?? {}).filter(([, edit]) =>
+    edit.conflict?.server === null || (edit.originalDeleted && (edit.draft || edit.queued)),
+  )
   const filters = { page, per_page: 10, verse_ref: debouncedVerseRef, date_from: dateFrom, date_to: dateTo, search: debouncedSearch }
 
   const toggleExpand = useCallback((id: string) => {
@@ -124,6 +129,20 @@ export default function BibleNotesPage() {
           library.failed || !online ? 'Bible Notes offline library is unavailable' :
           'Preparing Bible Notes for offline use…'}
       </p>
+      {localWork.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="font-semibold">Local work from deleted notes</h3>
+          <ul className="space-y-2">
+            {localWork.map(([id, edit]) => (
+              <li key={id}>
+                <Link href={`/bible-notes/${id}`} prefetch={false} className="text-primary underline">
+                  {edit.draft?.title || edit.queued?.values.title || edit.base.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Filters */}
       <div className="hidden md:block">
@@ -202,7 +221,7 @@ export default function BibleNotesPage() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {data?.items.map((note: BibleNote, index: number) => {
+          {data?.items.filter((note) => !edits?.[note.id]?.originalDeleted).map((note: BibleNote, index: number) => {
             const isExpanded = expandedId === note.id
             return (
               <div

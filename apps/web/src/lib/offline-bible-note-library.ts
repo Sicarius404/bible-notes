@@ -1,5 +1,14 @@
 import type { BibleNote, BibleNoteSearchParams } from '@bible-notes/shared'
 
+export function updateLibraryNote(notes: BibleNote[] | null, previousId: string, note: BibleNote | null) {
+  if (!notes) return null
+  const remaining = notes.filter((item) => item.id !== previousId || item.id === note?.id)
+  if (!note) return remaining
+  const current = remaining.find((item) => item.id === note.id)
+  if (!current) return [...remaining, note]
+  return remaining.map((item) => item.id === note.id && item.updated_at <= note.updated_at ? note : item)
+}
+
 export function searchBibleNoteLibrary(notes: BibleNote[], filters: BibleNoteSearchParams) {
   const page = filters.page ?? 1
   const perPage = filters.per_page ?? 20

@@ -161,7 +161,7 @@ test('finds and opens a never-viewed Bible Note after an offline launch', async 
   await expect(restored.getByLabel('Title', { exact: true })).toHaveValue('A thought for later')
 })
 
-test('keeps an offline edit for attention when the server note changed', async ({ page, context }) => {
+test('compares another server edit before keeping the queued save', async ({ page, context }) => {
   const pb = await signIn(page, (client) => client.collection('bible_notes').create({
     title: 'Original note',
     date: '2026-10-01',
@@ -184,6 +184,19 @@ test('keeps an offline edit for attention when the server note changed', async (
   await page.reload()
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('My queued edit')
   expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('Edit from another device')
+  const comparison = page.getByRole('region', { name: 'Resolve sync conflict' })
+  await expect(comparison.getByText('My queued edit', { exact: true })).toBeVisible()
+  await expect(comparison.getByText('Edit from another device', { exact: true })).toBeVisible()
+  await pb.collection('bible_notes').update(note.id, { title: 'A further server change' })
+  await page.getByLabel('Title', { exact: true }).fill('Newer local draft')
+  await comparison.getByRole('button', { name: 'Keep local version' }).click()
+  await expect(comparison.getByText('A further server change', { exact: true })).toBeVisible()
+  expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('A further server change')
+  await comparison.getByRole('button', { name: 'Keep local version' }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible()
+  expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('My queued edit')
+  await page.reload()
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Newer local draft')
 })
 
 test('a stale open editor cannot submit against a newer revision synced by another tab', async ({ page, context }) => {
@@ -210,8 +223,68 @@ test('a stale open editor cannot submit against a newer revision synced by anoth
   await page.getByLabel('Title', { exact: true }).fill('The stale editor changes')
   await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: /^Needs attention$/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Keep server version' }).click()
+  await expect(page.getByRole('heading', { name: 'A newer revision' })).toBeVisible()
   expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('A newer revision')
 })
+
+for (const choice of ['Keep deletion', 'Save as a new note'] as const) {
+  test(`${choice} after another device deletes a note with a queued save`, async ({ page, context }) => {
+    const pb = await signIn(page, (client) => client.collection('bible_notes').create({
+      title: 'A note about peace',
+      date: '2026-11-27',
+      verse_refs: ['John 14:27'],
+      content: '<p>Peace I leave with you.</p>',
+      user_id: client.authStore.record?.id,
+    }))
+    const note = await pb.collection('bible_notes').getFirstListItem('title = "A note about peace"')
+    await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()
+    await expect(page.getByRole('status').filter({ hasText: /^Bible Notes available offline$/ })).toBeVisible()
+    await page.goto(`/bible-notes/${note.id}`)
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await context.setOffline(true)
+    await page.getByLabel('Title', { exact: true }).fill('A submitted thought')
+    await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+    await expect(page.getByRole('status').filter({ hasText: /^Waiting to sync$/ })).toBeVisible()
+    await page.getByLabel('Title', { exact: true }).fill('A separate draft on peace')
+    await expect(page.getByText('Local draft', { exact: true })).toBeVisible()
+    await pb.collection('bible_notes').delete(note.id)
+    await context.setOffline(false)
+
+    const conflict = page.getByRole('region', { name: 'Bible Note deleted on another device' })
+    await expect(conflict.getByText('A submitted thought', { exact: true })).toBeVisible()
+    let replacementResponseDropped = false
+    if (choice === 'Save as a new note') {
+      await context.route(`${pocketbaseUrl}/api/collections/bible_notes/records`, async (route) => {
+        if (route.request().method() !== 'POST' || replacementResponseDropped) {
+          await route.continue()
+          return
+        }
+        expect((await route.fetch()).ok()).toBe(true)
+        await route.abort('connectionreset')
+        replacementResponseDropped = true
+      })
+    }
+    await conflict.getByRole('button', { name: choice, exact: true }).click()
+    if (choice === 'Keep deletion') {
+      await expect(page.getByRole('heading', { name: 'Local draft from a deleted note' })).toBeVisible()
+      await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Expand note A note about peace' })).toHaveCount(0)
+      await page.getByRole('link', { name: 'A separate draft on peace' }).click()
+      await expect(page.getByLabel('Title', { exact: true })).toHaveValue('A separate draft on peace')
+      expect(await pb.collection('bible_notes').getFullList()).toHaveLength(0)
+    } else {
+      await expect.poll(() => replacementResponseDropped).toBe(true)
+      await page.reload()
+      await page.getByRole('link', { name: 'Open saved note' }).click()
+      await expect(page.getByLabel('Title', { exact: true })).toHaveValue('A separate draft on peace')
+      const notes = await pb.collection('bible_notes').getFullList()
+      expect(notes).toHaveLength(1)
+      expect(notes[0].id).not.toBe(note.id)
+      expect(notes[0].title).toBe('A submitted thought')
+    }
+  })
+}
 
 test('an online Save submits immediately', async ({ page }) => {
   const pb = await signIn(page)

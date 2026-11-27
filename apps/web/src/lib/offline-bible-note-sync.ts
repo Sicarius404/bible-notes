@@ -14,6 +14,11 @@ export type BibleNoteSubmission = {
   values: BibleNoteValues
 }
 
+export function createBibleNoteId() {
+  // PocketBase primary keys use 15 lowercase alphanumeric characters.
+  return Array.from(crypto.getRandomValues(new Uint8Array(15)), (byte) => (byte % 36).toString(36)).join('')
+}
+
 type NotePayload = Omit<BibleNoteValues, 'verseInput'>
 type CreateTransport = {
   create: (note: NotePayload & { id: string }) => Promise<NotePayload>
