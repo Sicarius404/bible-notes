@@ -1,4 +1,5 @@
 import type { BibleNoteSubmission, BibleNoteValues } from './offline-bible-note-sync'
+import type { NoteCollection, OfflineCollection } from './offline-collections'
 import type { BibleNote } from '@bible-notes/shared'
 import { confirmBibleNoteEdit } from './bible-note-conflict'
 import { updateLibraryNote } from './offline-bible-note-library'
@@ -14,10 +15,11 @@ let database: Promise<IDBDatabase> | undefined
 
 function openDatabase() {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('bible-notes-offline', 3)
+    const request = indexedDB.open('bible-notes-offline', 4)
     request.onupgradeneeded = ({ oldVersion }) => {
       const db = request.result
       if (!db.objectStoreNames.contains('bible-note-creation')) db.createObjectStore('bible-note-creation')
+      if (oldVersion < 4) db.createObjectStore('offline-collections')
       if (oldVersion < 2) {
         db.createObjectStore('bible-note-library')
         db.createObjectStore('bible-note-edits')
@@ -135,4 +137,14 @@ async function accessAccountStore<T>(
     transaction.oncomplete = () => resolve(current)
     transaction.onabort = () => reject(transaction.error)
   })
+}
+
+export function accessOfflineCollection(
+  account: string,
+  collection: NoteCollection,
+  change?: (current: OfflineCollection) => OfflineCollection,
+) {
+  return accessAccountStore('offline-collections', JSON.stringify([account, collection]), {
+    library: null, records: {}, work: {},
+  }, change)
 }

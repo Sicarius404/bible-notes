@@ -1,8 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import Link from 'next/link'
-import { useQuery } from '@tanstack/react-query'
+import Link from '@/components/navigation/offline-link'
+import { useCollectionList } from '@/hooks/use-offline-collection'
 import { format, parseISO } from 'date-fns'
 import { listLegacySermons } from '@bible-notes/pocketbase-client'
 import { getContentPreview } from '@bible-notes/shared'
@@ -15,19 +15,18 @@ export default function LegacySermonsPage() {
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const query = useDebounce(search, 300)
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ['legacy-sermons', query, page],
-    queryFn: () => listLegacySermons(query, page),
-  })
+  const filters = { search: query, page }
+  const { data, isLoading, status } = useCollectionList('legacy_sermons', filters, () => listLegacySermons(query, page))
   return <div className="space-y-6">
     <div><h2 className="text-2xl font-semibold">Legacy Sermons</h2><p className="text-muted-foreground">Sermon notes from the past. Imported dates are the dates the notes were created.</p></div>
     <nav aria-label="Sermon sections" className="flex gap-2 border-b pb-2">
       <Button variant="ghost" asChild><Link href="/sermons">Sermons</Link></Button>
       <Button variant="secondary" asChild><Link href="/legacy-sermons" aria-current="page">Legacy Sermons</Link></Button>
     </nav>
+    <p role="status" className="text-sm text-muted-foreground">{status}</p>
     <Input aria-label="Search legacy sermons" placeholder="Search title, notes, pastor or campus..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} />
     {isLoading && <p>Loading legacy sermons...</p>}
-    {isError && <p className="text-destructive">Could not load legacy sermons. Please try again.</p>}
+
     {data?.items.length === 0 && <p className="text-muted-foreground">No legacy sermons found. Import your notes in Settings.</p>}
     <div className="space-y-3">{data?.items.map((sermon) => <Link className="block" href={`/legacy-sermons/${sermon.id}`} key={sermon.id}>
       <Card className="hover:border-primary/50 transition-colors"><CardContent className="p-4 space-y-1">

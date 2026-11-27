@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import Link from '@/components/navigation/offline-link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { useAuth } from '@/components/providers/pocketbase-provider'
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { usePrepareBibleNoteLibrary } from '@/hooks/use-bible-note-library'
+import { usePrepareOfflineCollections } from '@/hooks/use-offline-collection'
 import { useSyncBibleNoteEdits } from '@/hooks/use-bible-note-edits'
 
 const navItems = [
@@ -111,6 +112,7 @@ function SignedInLayout({ children, sessionExpired }: { children: React.ReactNod
   const pathname = usePathname()
   usePrepareBibleNoteLibrary()
   useSyncBibleNoteEdits()
+  usePrepareOfflineCollections()
 
   return (
     <div className="min-h-screen flex">

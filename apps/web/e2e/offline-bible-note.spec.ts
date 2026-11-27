@@ -81,6 +81,9 @@ test('Wi-Fi only gates library transfers while a cellular Save still syncs', asy
   await page.getByRole('button', { name: 'Download now' }).click()
   await expect(ready).toBeVisible()
   await expect(page.getByRole('button', { name: 'Refresh offline library' })).toBeVisible()
+  for (const label of ['Sermons', 'Small Groups', 'Revelations', 'Legacy Sermons']) {
+    await expect(page.getByText(`${label} available offline`, { exact: true })).toBeVisible()
+  }
   const manualDownloads = downloads
   expect(manualDownloads).toBeGreaterThan(0)
 
@@ -438,4 +441,175 @@ test('an online Save submits immediately', async ({ page }) => {
   await create
   await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible()
   expect(await pb.collection('bible_notes').getFullList()).toHaveLength(1)
+})
+
+const offlineAreas = [
+  { collection: 'sermons', path: '/sermons', label: 'Sermons', field: 'Title',
+    values: { title: 'Never opened sermon', pastor: 'Pastor A', campus: 'North', service_type: 'evening' } },
+  { collection: 'small_group_notes', path: '/small-groups', label: 'Small Groups', field: 'Topic',
+    values: { topic: 'Never opened group', attendees: 'Anna, Bea' } },
+  { collection: 'revelations', path: '/revelations', label: 'Revelations', field: '',
+    values: {} },
+  { collection: 'legacy_sermons', path: '/legacy-sermons', label: 'Legacy Sermons', field: 'Title',
+    values: { title: 'Never opened legacy sermon', pastor: 'Pastor B', campus: 'South', service_type: 'unknown', source_id: 'import-1' } },
+] as const
+
+for (const area of offlineAreas) {
+  test(`${area.label} opens never-visited notes and recovers offline work through a conflict`, async ({ page, context }) => {
+    const account = await testAccount()
+    const records = account.pb.collection(area.collection)
+    const original = await records.create({
+      ...area.values, date: '2026-11-27', content: '<p>Never opened on this device</p>',
+      user_id: account.pb.authStore.record?.id,
+    })
+    await loginAs(page, account)
+    await page.getByRole('link', { name: 'Settings', exact: true }).click()
+    await expect(page.getByText(`${area.label} available offline`, { exact: true })).toBeVisible()
+    const url = `${area.path}/${original.id}`
+    await context.setOffline(true)
+    await page.goto(area.path)
+    await page.locator(`a[href="${url}"]`).click()
+    await expect(page.getByText('Never opened on this device', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /^Edit(?: Notes)?$/ }).click()
+    const content = page.getByRole('textbox', { name: area.collection === 'sermons' ? /Sermon notes/ : 'Write something...' })
+    await content.fill('Local queued version')
+    if (area.collection === 'sermons') {
+      await page.getByRole('button', { name: 'Details' }).click()
+      await page.getByLabel('Title').fill('Local sermon title')
+      await page.getByRole('button', { name: 'Back to notes' }).click()
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+    } else {
+      if (area.field) await page.getByLabel(area.field, { exact: true }).fill('Local note heading')
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+    }
+    await expect(page.getByRole('status').filter({ hasText: /^Queued to sync$/ })).toBeVisible()
+    await content.fill('Draft after explicit save')
+    await expect(page.getByText('Newer draft on this device')).toBeVisible()
+    await page.close()
+    const reopened = await context.newPage()
+    await reopened.goto(url)
+    const reopenedContent = reopened.getByRole('textbox', { name: area.collection === 'sermons' ? /Sermon notes/ : 'Write something...' })
+    await expect(reopenedContent).toHaveText('Draft after explicit save')
+    expect((await records.getOne(original.id)).content).toContain('Never opened on this device')
+
+    await records.update(original.id, { content: '<p>Newer server version</p>' })
+    await context.setOffline(false)
+    await expect(reopened.getByRole('heading', { name: 'Resolve sync conflict' })).toBeVisible()
+    await expect(reopened.getByText('Local queued version', { exact: true })).toBeVisible()
+    await expect(reopened.getByText('Newer server version', { exact: true })).toBeVisible()
+    await reopened.getByRole('button', { name: 'Keep local version' }).click()
+    await expect(reopened.getByRole('status').filter({ hasText: /^Draft on device$/ })).toBeVisible()
+    await expect(reopenedContent).toHaveText('Draft after explicit save')
+    const saved = await records.getOne(original.id)
+    expect(saved.content).toContain('Local queued version')
+    if (area.collection === 'legacy_sermons') expect(saved.source_id).toBe('import-1')
+    if (area.collection === 'sermons') {
+      expect(saved).toMatchObject({ title: 'Local sermon title', pastor: 'Pastor A', campus: 'North', service_type: 'evening' })
+    }
+  })
+}
+
+test('Sermon and Small Group creation recover all fields and repeat a lost response once', async ({ page, context }) => {
+  const account = await testAccount()
+  await loginAs(page, account)
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await expect(page.getByText('Small Groups available offline', { exact: true })).toBeVisible()
+  await context.setOffline(true)
+  await page.goto('/sermons/new')
+  await page.getByLabel('Title').fill('A sermon from the device')
+  await page.getByLabel('Pastor').fill('Pastor Cedar')
+  await page.getByLabel('Campus').fill('West')
+  await page.getByRole('radio', { name: 'Special' }).click()
+  await page.getByRole('button', { name: 'Start taking notes' }).click()
+  await page.getByRole('textbox', { name: /Sermon notes/ }).fill('Sermon notes saved on the device')
+  await expect(page.getByRole('status').filter({ hasText: /^Draft on device$/ })).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Title')).toHaveValue('A sermon from the device')
+  await expect(page.getByLabel('Pastor')).toHaveValue('Pastor Cedar')
+  await expect(page.getByLabel('Campus')).toHaveValue('West')
+  await page.getByRole('button', { name: 'Start taking notes' }).click()
+  await expect(page.getByRole('textbox', { name: /Sermon notes/ })).toHaveText('Sermon notes saved on the device')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Queued to sync$/ })).toBeVisible()
+  await page.goto('/small-groups/new')
+  await page.getByLabel('Topic').fill('Group notes from the device')
+  await page.getByLabel('Attendees').fill('Maya, Rob')
+  await page.getByRole('textbox', { name: 'Write something...' }).fill('Group discussion')
+  await expect(page.getByRole('status').filter({ hasText: /^Draft on device$/ })).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Attendees')).toHaveValue('Maya, Rob')
+  await expect(page.getByLabel('Topic')).toHaveValue('Group notes from the device')
+  await expect(page.getByRole('textbox', { name: 'Write something...' })).toHaveText('Group discussion')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Queued to sync$/ })).toBeVisible()
+  expect(await account.pb.collection('sermons').getFullList()).toHaveLength(0)
+  expect(await account.pb.collection('small_group_notes').getFullList()).toHaveLength(0)
+
+  let committed = 0
+  const createUrl = `${pocketbaseUrl}/api/offline-notes/sermons/*`
+  await context.route(createUrl, async (route) => {
+    const response = await route.fetch()
+    if (response.ok()) committed++
+    if (committed === 1) await route.abort('connectionreset')
+    else await route.fulfill({ response })
+  })
+  await context.setOffline(false)
+  await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible()
+  await expect.poll(() => committed).toBe(2)
+  const sermons = await account.pb.collection('sermons').getFullList()
+  expect(sermons).toHaveLength(1)
+  expect(sermons[0]).toMatchObject({ title: 'A sermon from the device', pastor: 'Pastor Cedar', campus: 'West', service_type: 'special' })
+  const groups = await account.pb.collection('small_group_notes').getFullList()
+  expect(groups).toHaveLength(1)
+  expect(groups[0]).toMatchObject({ topic: 'Group notes from the device', attendees: 'Maya, Rob' })
+})
+
+test('Revelations can recover a Quick Jot draft and queue two distinct entries offline', async ({ page, context }) => {
+  const account = await testAccount()
+  await loginAs(page, account)
+  await page.getByRole('link', { name: 'Revelations', exact: true }).click()
+  await expect(page.getByText('Revelations available offline', { exact: true })).toBeVisible()
+  await context.setOffline(true)
+  await page.getByRole('textbox', { name: 'Jot down a revelation' }).fill('First revelation')
+  await expect(page.getByText('Draft on device', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('textbox', { name: 'Jot down a revelation' })).toHaveValue('First revelation')
+  await page.getByRole('button', { name: 'Add' }).click()
+  await expect(page.getByText('Queued to sync', { exact: true })).toBeVisible()
+  await page.getByRole('textbox', { name: 'Jot down a revelation' }).fill('Second revelation')
+  await page.getByRole('button', { name: 'Add' }).click()
+  await expect(page.getByText('Queued to sync', { exact: true })).toHaveCount(2)
+  await context.setOffline(false)
+  await expect.poll(async () => (await account.pb.collection('revelations').getFullList()).map((record) => record.content).sort())
+    .toEqual(['First revelation', 'Second revelation'])
+})
+
+test('a queued imported Legacy Sermon can be copied when the server deletes its original', async ({ page, context }) => {
+  const account = await testAccount()
+  const records = account.pb.collection('legacy_sermons')
+  const original = await records.create({
+    title: 'Imported notes', pastor: 'Pastor B', campus: 'South', service_type: 'unknown', source_id: 'import-2',
+    date: '2026-11-27', content: '<p>Original notes</p>', user_id: account.pb.authStore.record?.id,
+  })
+  await loginAs(page, account)
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await expect(page.getByText('Legacy Sermons available offline', { exact: true })).toBeVisible()
+  await context.setOffline(true)
+  await page.goto(`/legacy-sermons/${original.id}`)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Write something...' }).fill('Preserved imported notes')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Queued to sync', { exact: true })).toBeVisible()
+  await records.delete(original.id)
+  await context.setOffline(false)
+  await expect(page.getByRole('heading', { name: 'Note deleted on another device' })).toBeVisible()
+  await page.getByRole('button', { name: 'Save as a new note' }).click()
+  const link = page.getByRole('link', { name: 'Open synced note' })
+  await expect(link).toBeVisible()
+  await link.click()
+  await expect(page.getByText('Preserved imported notes', { exact: true })).toBeVisible()
+  const copies = await records.getFullList()
+  expect(copies).toHaveLength(1)
+  expect(copies[0].id).not.toBe(original.id)
+  expect(copies[0]).toMatchObject({ title: 'Imported notes', service_type: 'unknown', source_id: '' })
 })

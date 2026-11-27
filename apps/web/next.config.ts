@@ -45,7 +45,7 @@ export default process.env.NODE_ENV === 'development'
           {
             // Keep in sync with the documents warmed by prepareBibleNoteShell.
             urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.mode === 'navigate' &&
-              /^\/(?:bible-notes(?:\/new)?)?$/.test(url.pathname),
+              /^\/(?:(?:bible-notes|sermons|small-groups)(?:\/new)?|revelations|legacy-sermons|settings)?$/.test(url.pathname),
             handler: 'NetworkFirst',
             options: {
               cacheName: BIBLE_NOTE_SHELL_CACHE,
@@ -59,11 +59,11 @@ export default process.env.NODE_ENV === 'development'
           },
           {
             urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.mode === 'navigate' &&
-              /^\/bible-notes\/[a-z0-9]{15}$/.test(url.pathname),
+              /^\/(?:bible-notes|sermons|small-groups|revelations|legacy-sermons)\/[a-z0-9]{15}$/.test(url.pathname),
             handler: 'NetworkOnly',
             options: {
               plugins: [{
-                handlerDidError: async () => (await caches.match('/bible-notes/offline', {
+                handlerDidError: async ({ request }) => (await caches.match(`/${new URL(request.url).pathname.split('/')[1]}/offline`, {
                   cacheName: 'bible-note-shell',
                   ignoreVary: true,
                 })) ?? Response.error(),

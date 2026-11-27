@@ -1,13 +1,17 @@
 export const BIBLE_NOTE_SHELL_CACHE = 'bible-note-shell'
 
-export async function prepareBibleNoteShell() {
+export function prepareBibleNoteShell() {
+  return prepareNoteShells(['/', '/bible-notes', '/bible-notes/new', '/bible-notes/offline'])
+}
+
+export async function prepareNoteShells(paths: string[]) {
   if (process.env.NODE_ENV !== 'production' || !('serviceWorker' in navigator) || !('caches' in window)) return false
 
   await navigator.serviceWorker.ready
   const cache = await caches.open(BIBLE_NOTE_SHELL_CACHE)
 
   // These pages render account-independent HTML. Note data goes straight to PocketBase.
-  const prepared = await Promise.all(['/', '/bible-notes', '/bible-notes/new', '/bible-notes/offline'].map(async (path) => {
+  const prepared = await Promise.all(paths.map(async (path) => {
     try {
       const response = await fetch(path, { redirect: 'error', cache: 'no-store' })
       if (response.ok && !response.redirected && response.headers.get('content-type')?.startsWith('text/html')) {

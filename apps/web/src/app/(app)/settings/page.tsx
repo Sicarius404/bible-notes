@@ -9,13 +9,25 @@ import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Download, Upload, CheckCircle2, AlertCircle } from 'lucide-react'
 import { InstallInstructions } from '@/components/pwa/install-instructions'
-import { useBibleNoteLibrary } from '@/hooks/use-bible-note-library'
+import { useCollectionDownloads, useOfflineCollection } from '@/hooks/use-offline-collection'
+import { useAuth } from '@/components/providers/pocketbase-provider'
+import { useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
 
 export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const queryClient = useQueryClient()
   const library = useBibleNoteLibrary()
+  const collections = useCollectionDownloads()
+  const sermons = useOfflineCollection('sermons')
+  const groups = useOfflineCollection('small_group_notes')
+  const revelations = useOfflineCollection('revelations')
+  const legacy = useOfflineCollection('legacy_sermons')
+  const additionalLibraries = [['Sermons', sermons], ['Small Groups', groups],
+    ['Revelations', revelations], ['Legacy Sermons', legacy]] as const
+  const online = useOnline()
+  const { isAuthenticated } = useAuth()
+  const canUseServer = online && isAuthenticated
 
   const exportMutation = useMutation({
     mutationFn: exportAllData,
@@ -107,6 +119,12 @@ export default function SettingsPage() {
             </label>
           </fieldset>
           <p role="status" className="text-sm text-muted-foreground">{library.status}</p>
+          <ul className="space-y-1 text-sm text-muted-foreground">
+            {additionalLibraries.map(([label, state]) => (
+              <li key={label}>{label} {state.data?.library && collections.shellsReady ? 'available offline'
+                : collections.downloading ? 'downloading…' : 'offline library unavailable'}</li>
+            ))}
+          </ul>
           {library.policy.access === 'wait-for-wifi' && (
             <p className="text-sm text-muted-foreground">Connect to Wi-Fi to download or refresh your library.</p>
           )}
@@ -115,7 +133,10 @@ export default function SettingsPage() {
               <p className="text-sm text-muted-foreground">
                 Your browser can’t tell whether you’re on Wi-Fi. Connect to Wi-Fi before downloading.
               </p>
-              <Button type="button" disabled={!library.canDownloadNow} onClick={() => { void library.downloadNow() }}>
+              <Button type="button" disabled={!library.canDownloadNow || collections.downloading} onClick={() => {
+                void library.downloadNow()
+                void collections.downloadNow()
+              }}>
                 {library.notes ? 'Refresh offline library' : 'Download now'}
               </Button>
             </div>
@@ -137,7 +158,7 @@ export default function SettingsPage() {
         <CardContent>
           <Button
             onClick={() => exportMutation.mutate()}
-            disabled={exportMutation.isPending}
+            disabled={!canUseServer || exportMutation.isPending}
           >
             {exportMutation.isPending ? 'Exporting...' : 'Export All Data'}
           </Button>
@@ -167,7 +188,7 @@ export default function SettingsPage() {
               type="file"
               accept=".json"
               onChange={handleFileSelect}
-              disabled={importMutation.isPending}
+              disabled={!canUseServer || importMutation.isPending}
               className="max-w-sm"
             />
             {importMutation.isPending && (
