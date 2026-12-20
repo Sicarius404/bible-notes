@@ -17,6 +17,7 @@ export {
   updateBibleNote,
   deleteBibleNote,
   listBibleNotes,
+  downloadBibleNotes,
   getAllVerseRefs,
 } from './bible-notes'
 export {

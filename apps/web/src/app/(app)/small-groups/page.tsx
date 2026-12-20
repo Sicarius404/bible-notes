@@ -1,8 +1,10 @@
 'use client'
 
 import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import Link from 'next/link'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import Link from '@/components/navigation/offline-link'
+import CollectionRecovery from '@/components/forms/collection-recovery'
+import { useCollectionList } from '@/hooks/use-offline-collection'
 import { format, parseISO } from 'date-fns'
 import { listSmallGroupNotes, deleteSmallGroupNote } from '@bible-notes/pocketbase-client'
 import { getContentPreview, type SmallGroupNote } from '@bible-notes/shared'
@@ -36,24 +38,22 @@ export default function SmallGroupsPage() {
 
   const queryClient = useQueryClient()
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['small-group-notes', { topic: debouncedTopic, date_from: dateFrom, date_to: dateTo, search: debouncedSearch, page, per_page: perPage }],
-    queryFn: () =>
-      listSmallGroupNotes({
-        topic: debouncedTopic || undefined,
-        date_from: dateFrom || undefined,
-        date_to: dateTo || undefined,
-        search: debouncedSearch || undefined,
-        page,
-        per_page: perPage,
-      }),
-  })
+  const filters = {
+    topic: debouncedTopic, date_from: dateFrom, date_to: dateTo,
+    search: debouncedSearch, page, per_page: perPage,
+  }
+  const { data, recovery, isLoading, status, canUseServer, local } = useCollectionList('small_group_notes', filters, () => listSmallGroupNotes(filters))
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteSmallGroupNote(id),
-    onSuccess: () => {
+    onSuccess: async (_, id) => {
+      await local.change((state) => {
+        const records = { ...state.records }
+        delete records[id]
+        return { ...state, records, library: state.library?.filter((note) => note.id !== id) ?? null }
+      })
       setDeleteId(null)
-      queryClient.invalidateQueries({ queryKey: ['small-group-notes'] })
+      void queryClient.invalidateQueries({ queryKey: ['collection-list'] })
     },
   })
 
@@ -86,6 +86,8 @@ export default function SmallGroupsPage() {
 
   return (
     <div className="space-y-6">
+      <p role="status" className="text-sm text-muted-foreground">{status}</p>
+      <CollectionRecovery collection="small_group_notes" links={recovery} />
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-semibold">Small Groups</h2>
         <div className="flex items-center gap-2">
@@ -214,6 +216,7 @@ export default function SmallGroupsPage() {
               variant="ghost"
               size="icon"
               className="absolute top-2 right-2 h-8 w-8 text-destructive opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity bg-card/80 z-10"
+              disabled={!canUseServer || !!local.data?.work[note.id]?.queued}
               aria-label="Delete note"
               onClick={(e) => {
                 e.preventDefault()

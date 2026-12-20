@@ -1,5 +1,6 @@
 import { getPocketBase, escapeFilterValue } from './client'
 import type { BibleNote, BibleNoteSearchParams } from '@bible-notes/shared'
+import type { RecordOptions } from 'pocketbase'
 
 const COLLECTION = 'bible_notes'
 
@@ -8,25 +9,26 @@ const COLLECTION = 'bible_notes'
  * user_id is auto-populated by PocketBase hooks from the auth context.
  */
 export async function createBibleNote(data: {
+  id?: string
   title: string
   date: string
   verse_refs: string[]
   content: string
-}): Promise<BibleNote> {
+}, options?: RecordOptions): Promise<BibleNote> {
   const pb = getPocketBase()
   const record = await pb.collection(COLLECTION).create({
     ...data,
     user_id: pb.authStore.record?.id,
-  })
+  }, options)
   return record as unknown as BibleNote
 }
 
 /**
  * Get a Bible note by ID.
  */
-export async function getBibleNote(id: string): Promise<BibleNote> {
+export async function getBibleNote(id: string, options?: RecordOptions): Promise<BibleNote> {
   const pb = getPocketBase()
-  const record = await pb.collection(COLLECTION).getOne(id)
+  const record = await pb.collection(COLLECTION).getOne(id, options)
   return record as unknown as BibleNote
 }
 
@@ -97,6 +99,11 @@ export async function listBibleNotes(params?: BibleNoteSearchParams): Promise<{
     totalItems: result.totalItems,
     page: result.page,
   }
+}
+
+export async function downloadBibleNotes(options?: RecordOptions): Promise<BibleNote[]> {
+  const records = await getPocketBase().collection(COLLECTION).getFullList({ sort: 'id', ...options })
+  return records as unknown as BibleNote[]
 }
 
 /**

@@ -1,16 +1,19 @@
 'use client'
 
 import { useState } from 'react'
-import Link from 'next/link'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import Link from '@/components/navigation/offline-link'
+import CollectionRecovery from '@/components/forms/collection-recovery'
+import { useCollectionList } from '@/hooks/use-offline-collection'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
-import { listRevelations, createRevelation, updateRevelation, deleteRevelation } from '@bible-notes/pocketbase-client'
-import { getContentPreview, stripHtml, toDateInputValue, type Revelation } from '@bible-notes/shared'
-import RichTextEditor from '@/components/content/rich-text-editor'
+import { listRevelations, deleteRevelation } from '@bible-notes/pocketbase-client'
+import { getContentPreview, type Revelation } from '@bible-notes/shared'
+import CollectionEditor, { CollectionWorkStatus } from '@/components/forms/collection-editor'
+import { useCollectionWork } from '@/hooks/use-offline-collection'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
-import { Search, Plus, ChevronLeft, ChevronRight, Pencil, Trash2, X, Check } from 'lucide-react'
+import { Search, Plus, ChevronLeft, ChevronRight, Pencil, Trash2 } from 'lucide-react'
 import { useDebounce } from '@/hooks/use-debounce'
 import MobileSearchBar from '@/components/navigation/mobile-search-bar'
 import DeleteDialog from '@/components/delete-dialog'
@@ -28,10 +31,7 @@ export default function RevelationsPage() {
   const [dateTo, setDateTo] = useState('')
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search, 300)
-  const [jotContent, setJotContent] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [editContent, setEditContent] = useState('')
-  const [editDate, setEditDate] = useState('')
   const [deleteId, setDeleteId] = useState<string | null>(null)
 
   const handleMobileSearch = (query: string) => {
@@ -45,83 +45,25 @@ export default function RevelationsPage() {
     setPage(1)
   }
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['revelations', { page, date_from: dateFrom || undefined, date_to: dateTo || undefined, search: debouncedSearch || undefined }],
-    queryFn: () => listRevelations({
-      page,
-      per_page: 10,
-      date_from: dateFrom || undefined,
-      date_to: dateTo || undefined,
-      search: debouncedSearch || undefined,
-    }),
-  })
-
-  const createMutation = useMutation({
-    mutationFn: (content: string) => createRevelation({ content }),
-    onSuccess: () => {
-      setJotContent('')
-      queryClient.invalidateQueries({ queryKey: ['revelations'] })
-    },
-  })
-
-  const updateMutation = useMutation({
-    mutationFn: ({ id, content, date }: { id: string; content: string; date: string }) =>
-      updateRevelation(id, { content, date }),
-    onSuccess: (updated) => {
-      setEditingId(null)
-      setEditContent('')
-      setEditDate('')
-      // Keep the detail page's cache in sync with this inline edit.
-      queryClient.setQueryData(['revelation', updated.id], updated)
-      queryClient.invalidateQueries({ queryKey: ['revelations'] })
-    },
-  })
+  const filters = { page, per_page: 10, date_from: dateFrom, date_to: dateTo, search: debouncedSearch }
+  const { data, recovery, isLoading, status, canUseServer, local } = useCollectionList('revelations', filters, () => listRevelations(filters))
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteRevelation(id),
-    onSuccess: () => {
+    onSuccess: async (_, id) => {
+      await local.change((state) => {
+        const records = { ...state.records }
+        delete records[id]
+        return { ...state, records, library: state.library?.filter((note) => note.id !== id) ?? null }
+      })
       setDeleteId(null)
-      queryClient.invalidateQueries({ queryKey: ['revelations'] })
+      void queryClient.invalidateQueries({ queryKey: ['collection-list'] })
     },
   })
-
-  const handleJotSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    const trimmed = jotContent.trim()
-    if (!trimmed) return
-    createMutation.mutate(trimmed)
-  }
-
-  const handleJotKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      const trimmed = jotContent.trim()
-      if (!trimmed) return
-      createMutation.mutate(trimmed)
-    }
-  }
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
     setPage(1)
-  }
-
-  const startEdit = (revelation: Revelation) => {
-    setEditingId(revelation.id)
-    setEditContent(revelation.content)
-    setEditDate(toDateInputValue(revelation.date))
-  }
-
-  const cancelEdit = () => {
-    setEditingId(null)
-    setEditContent('')
-    setEditDate('')
-  }
-
-  const saveEdit = (id: string) => {
-    // Guard against saving an editor that only holds empty HTML (e.g. <p></p>).
-    if (!stripHtml(editContent).trim()) return
-    updateMutation.mutate({ id, content: editContent, date: editDate })
   }
 
   const confirmDelete = (id: string) => {
@@ -136,6 +78,8 @@ export default function RevelationsPage() {
 
   return (
     <div className="space-y-6">
+      <p role="status" className="text-sm text-muted-foreground">{status}</p>
+      <CollectionRecovery collection="revelations" links={recovery} />
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-semibold">Revelations</h2>
@@ -151,28 +95,7 @@ export default function RevelationsPage() {
         </div>
       </div>
 
-      {/* Quick Jot */}
-      <Card>
-        <CardContent className="p-6">
-          <form onSubmit={handleJotSubmit} className="flex gap-3">
-            <Input
-              placeholder="Jot down a revelation..."
-              value={jotContent}
-              onChange={(e) => setJotContent(e.target.value)}
-              onKeyDown={handleJotKeyDown}
-              disabled={createMutation.isPending}
-              className="flex-1"
-            />
-            <Button type="submit" disabled={createMutation.isPending || !jotContent.trim()}>
-              <Plus className="h-4 w-4 mr-2" />
-              Add
-            </Button>
-          </form>
-          {createMutation.isError && (
-            <p className="text-sm text-destructive mt-2">Failed to save. Please try again.</p>
-          )}
-        </CardContent>
-      </Card>
+      <QuickJot />
 
       {/* Filters */}
       <div className="hidden md:block">
@@ -232,37 +155,10 @@ export default function RevelationsPage() {
           {data?.items.map((revelation: Revelation) => (
             <Card key={revelation.id} className="group">
               <CardContent className="p-4">
-                {editingId === revelation.id ? (
-                  <div className="space-y-3">
-                    <Input
-                      type="date"
-                      value={editDate}
-                      onChange={(e) => setEditDate(e.target.value)}
-                    />
-                    <RichTextEditor
-                      value={editContent}
-                      onChange={setEditContent}
-                      placeholder="Write your revelation..."
-                    />
-                    <div className="flex items-center justify-end gap-2">
-                      <Button type="button" variant="outline" size="sm" onClick={cancelEdit}>
-                        <X className="h-4 w-4 mr-1" />
-                        Cancel
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => saveEdit(revelation.id)}
-                        disabled={updateMutation.isPending || !stripHtml(editContent).trim()}
-                      >
-                        <Check className="h-4 w-4 mr-1" />
-                        Save
-                      </Button>
-                    </div>
-                    {updateMutation.isError && (
-                      <p className="text-sm text-destructive">Failed to update. Please try again.</p>
-                    )}
-                  </div>
+                {editingId === revelation.id || (editingId !== revelation.id + ':closed' &&
+                    !!(local.data?.work[revelation.id]?.draft || local.data?.work[revelation.id]?.conflict)) ? (
+                  <CollectionEditor collection="revelations" id={revelation.id} note={revelation}
+                    close={() => setEditingId(revelation.id + ':closed')} />
                 ) : (
                   <div>
                     <div className="flex items-start justify-between gap-4">
@@ -277,7 +173,7 @@ export default function RevelationsPage() {
                           size="icon"
                           className="h-8 w-8"
                           aria-label="Edit revelation"
-                          onClick={() => startEdit(revelation)}
+                          onClick={() => setEditingId(revelation.id)}
                         >
                           <Pencil className="h-4 w-4" />
                         </Button>
@@ -285,6 +181,7 @@ export default function RevelationsPage() {
                           variant="ghost"
                           size="icon"
                           className="h-8 w-8 text-destructive"
+                          disabled={!canUseServer || !!local.data?.work[revelation.id]?.queued}
                           aria-label="Delete revelation"
                           onClick={() => confirmDelete(revelation.id)}
                         >
@@ -295,6 +192,7 @@ export default function RevelationsPage() {
                     <p className="text-xs text-muted-foreground mt-2">
                       {format(parseISO(revelation.date), 'MMMM d, yyyy')}
                     </p>
+                    <CollectionWorkStatus collection="revelations" id={revelation.id} />
                   </div>
                 )}
               </CardContent>
@@ -342,4 +240,38 @@ export default function RevelationsPage() {
       />
     </div>
   )
+}
+
+
+function QuickJot() {
+  const editor = useCollectionWork('revelations', 'new')
+  if (editor.isPending) return null
+  return <QuickJotInput key={editor.work?.saved?.updated_at ?? 'initial'} editor={editor} />
+}
+
+function QuickJotInput({ editor }: { editor: ReturnType<typeof useCollectionWork> }) {
+  const { work, persist } = editor
+  const [content, setContent] = useState(work?.draft?.values.content ?? work?.next?.values.content ?? work?.queued?.values.content ?? '')
+  const [error, setError] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const values = (text: string) => ({ content: text, date: format(new Date(), 'yyyy-MM-dd') })
+  return <Card><CardContent className="space-y-3 p-4 sm:p-6">
+    <form className="flex gap-3" onSubmit={(event) => {
+      event.preventDefault()
+      if (!content.trim()) return
+      setSaving(true)
+      void persist(values(content.trim()), null, 'create').then(
+        () => { setError(false); setContent('') }, () => setError(true),
+      ).finally(() => setSaving(false))
+    }}>
+      <Input placeholder="Jot down a revelation..." aria-label="Jot down a revelation" value={content}
+        onChange={(event) => {
+          setContent(event.target.value)
+          void persist(values(event.target.value), null, 'draft').catch(() => setError(true))
+        }} className="flex-1" />
+      <Button type="submit" disabled={saving || !content.trim()}><Plus className="mr-2 h-4 w-4" />Add</Button>
+    </form>
+    {error && <p role="alert" className="text-sm text-destructive">Couldn’t store this revelation on the device.</p>}
+    <CollectionWorkStatus collection="revelations" id="new" />
+  </CardContent></Card>
 }

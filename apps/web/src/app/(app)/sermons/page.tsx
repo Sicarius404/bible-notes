@@ -1,14 +1,16 @@
 'use client'
 
 import { useState } from 'react'
-import Link from 'next/link'
+import Link from '@/components/navigation/offline-link'
+import CollectionRecovery from '@/components/forms/collection-recovery'
+import { useCollectionList } from '@/hooks/use-offline-collection'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
 import { listSermons, getAllCampuses, deleteSermon } from '@bible-notes/pocketbase-client'
 import { getContentPreview, SERVICE_TYPES, SERVICE_TYPE_LABELS } from '@bible-notes/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
 import { useDebounce } from '@/hooks/use-debounce'
@@ -50,31 +52,25 @@ export default function SermonsPage() {
     queryFn: getAllCampuses,
   })
 
-  const { data, isLoading } = useQuery({
-    queryKey: [
-      'sermons',
-      { search: debouncedSearch, pastor: debouncedPastor, campus, service_type: serviceType, date_from: dateFrom, date_to: dateTo, page },
-    ],
-    queryFn: () =>
-      listSermons({
-        search: debouncedSearch || undefined,
-        pastor: debouncedPastor || undefined,
-        campus: campus || undefined,
-        service_type: (serviceType as ServiceType) || undefined,
-        date_from: dateFrom || undefined,
-        date_to: dateTo || undefined,
-        page,
-        per_page: 10,
-      }),
-  })
+  const filters = {
+    search: debouncedSearch || undefined, pastor: debouncedPastor || undefined,
+    campus: campus || undefined, service_type: serviceType || undefined,
+    date_from: dateFrom || undefined, date_to: dateTo || undefined, page, per_page: 10,
+  }
+  const { data, recovery, isLoading, status, canUseServer, local } = useCollectionList('sermons', filters, () => listSermons(filters))
 
   const queryClient = useQueryClient()
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteSermon(id),
-    onSuccess: () => {
+    onSuccess: async (_, id) => {
+      await local.change((state) => {
+        const records = { ...state.records }
+        delete records[id]
+        return { ...state, records, library: state.library?.filter((note) => note.id !== id) ?? null }
+      })
       setDeleteId(null)
-      queryClient.invalidateQueries({ queryKey: ['sermons'] })
+      void queryClient.invalidateQueries({ queryKey: ['collection-list'] })
     },
   })
 
@@ -119,6 +115,8 @@ export default function SermonsPage() {
 
   return (
     <div className="space-y-6">
+      <p role="status" className="text-sm text-muted-foreground">{status}</p>
+      <CollectionRecovery collection="sermons" links={recovery} />
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-semibold flex items-center gap-2">
@@ -305,6 +303,7 @@ export default function SermonsPage() {
               variant="ghost"
               size="icon"
               className="absolute top-2 right-2 h-8 w-8 text-destructive opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity bg-card/80 z-10"
+              disabled={!canUseServer || !!local.data?.work[sermon.id]?.queued}
               aria-label="Delete sermon"
               onClick={(e) => {
                 e.preventDefault()

@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import Link from '@/components/navigation/offline-link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { useAuth } from '@/components/providers/pocketbase-provider'
@@ -19,6 +19,9 @@ import {
   Menu,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { usePrepareBibleNoteLibrary } from '@/hooks/use-bible-note-library'
+import { usePrepareOfflineCollections } from '@/hooks/use-offline-collection'
+import { useSyncBibleNoteEdits } from '@/hooks/use-bible-note-edits'
 
 const navItems = [
   { href: '/', label: 'Home', icon: Home },
@@ -55,7 +58,7 @@ function NavContent({ onClick }: { onClick?: () => void }) {
   const handleLogout = async () => {
     await logout()
     onClick?.()
-    router.push('/login')
+    if (navigator.onLine) router.push('/login')
   }
 
   return (
@@ -88,7 +91,28 @@ function NavContent({ onClick }: { onClick?: () => void }) {
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const { user, hydrated, isAuthenticated } = useAuth()
+  const pathname = usePathname()
+  if (!hydrated) return null
+  if (!user) {
+    return (
+      <main className="mx-auto max-w-md p-6">
+        <h1 className="text-xl font-semibold">Sign in to Bible Notes</h1>
+        <Link href={`/login?redirect=${encodeURIComponent(pathname)}`} className="text-primary underline">
+          Sign in
+        </Link>
+      </main>
+    )
+  }
+  return <SignedInLayout sessionExpired={!isAuthenticated}>{children}</SignedInLayout>
+}
+
+function SignedInLayout({ children, sessionExpired }: { children: React.ReactNode; sessionExpired: boolean }) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
+  const pathname = usePathname()
+  usePrepareBibleNoteLibrary()
+  useSyncBibleNoteEdits()
+  usePrepareOfflineCollections()
 
   return (
     <div className="min-h-screen flex">
@@ -119,6 +143,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       {/* Main content */}
       <main className="flex-1 min-w-0 md:pl-64 pt-[calc(env(safe-area-inset-top)+4rem)] md:pt-0 min-h-screen">
         <div className="max-w-4xl mx-auto p-6 animate-in fade-in duration-500">
+          {sessionExpired && (
+            <div className="mb-4 rounded-md border border-border bg-card px-3 py-2 text-sm">
+              <p role="status">Session expired. Your offline work is available.</p>
+              <Link
+                href={`/login?redirect=${encodeURIComponent(pathname)}`}
+                className="inline-flex min-h-11 items-center text-primary underline underline-offset-2"
+              >
+                Sign in again to sync
+              </Link>
+            </div>
+          )}
           {children}
         </div>
       </main>

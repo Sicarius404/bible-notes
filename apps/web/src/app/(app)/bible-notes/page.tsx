@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import Link from 'next/link'
+import Link from '@/components/navigation/offline-link'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
 import { listBibleNotes, deleteBibleNote } from '@bible-notes/pocketbase-client'
@@ -24,6 +24,10 @@ import { useDebounce } from '@/hooks/use-debounce'
 import MobileSearchBar from '@/components/navigation/mobile-search-bar'
 import DeleteDialog from '@/components/delete-dialog'
 import type { FilterConfig } from '@/components/navigation/filter-sheet'
+import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
+import { searchBibleNoteLibrary } from '@/lib/offline-bible-note-library'
+import { useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
+import { useAuth } from '@/components/providers/pocketbase-provider'
 
 const filterConfig: FilterConfig[] = [
   { key: 'verse_ref', label: 'Verse Reference', type: 'text' },
@@ -41,32 +45,30 @@ export default function BibleNotesPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const debouncedSearch = useDebounce(search, 300)
   const debouncedVerseRef = useDebounce(verseRef, 300)
+  const account = useBibleNoteAccount()
+  const online = useOnline()
+  const { isAuthenticated } = useAuth()
+  const canUseServer = online && isAuthenticated
+  const library = useBibleNoteLibrary()
+  const { data: edits } = useBibleNoteEdits()
+  const filters = { page, per_page: 10, verse_ref: debouncedVerseRef, date_from: dateFrom, date_to: dateTo, search: debouncedSearch }
 
   const toggleExpand = useCallback((id: string) => {
     setExpandedId((prev) => (prev === id ? null : id))
   }, [])
 
-  const { data, isLoading } = useQuery({
-    queryKey: [
-      'bible-notes',
-      {
-        page,
-        verse_ref: debouncedVerseRef || undefined,
-        date_from: dateFrom || undefined,
-        date_to: dateTo || undefined,
-        search: debouncedSearch || undefined,
-      },
-    ],
-    queryFn: () =>
-      listBibleNotes({
-        page,
-        per_page: 10,
-        verse_ref: debouncedVerseRef || undefined,
-        date_from: dateFrom || undefined,
-        date_to: dateTo || undefined,
-        search: debouncedSearch || undefined,
-      }),
+  const remote = useQuery({
+    queryKey: ['bible-notes', account, filters],
+    queryFn: () => listBibleNotes(filters),
+    enabled: !!account && canUseServer,
   })
+  const local = library.notes && searchBibleNoteLibrary(library.notes, filters)
+  const data = (canUseServer ? remote.data ?? local : local) ?? undefined
+  const listed = new Set(data?.items.map((note) => note.id))
+  const localWork = Object.entries(edits ?? {}).filter(([id, edit]) =>
+    !!(edit.draft || edit.queued) && (edit.conflict?.server === null || edit.originalDeleted || !listed.has(id)),
+  )
+  const isLoading = !data && (library.loading || (canUseServer && remote.isLoading))
 
   const queryClient = useQueryClient()
 
@@ -103,12 +105,12 @@ export default function BibleNotesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
           <h2 className="text-2xl font-semibold">Bible Notes</h2>
           <p className="text-muted-foreground">Your personal Bible study notes</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2 md:justify-end">
           <div className="md:hidden">
             <MobileSearchBar
               onSearchChange={handleSearchChange}
@@ -117,14 +119,32 @@ export default function BibleNotesPage() {
               placeholder="Search notes..."
             />
           </div>
-          <Link href="/bible-notes/new">
-            <Button className="hover:scale-[1.02] active:scale-95 transition-all duration-200 shadow-sm shadow-primary/20">
+          <Button asChild>
+            <Link href="/bible-notes/new">
               <Plus className="h-4 w-4 mr-2" />
               New Note
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
+
+      <p role="status" className="text-sm text-muted-foreground">
+        {library.status}
+      </p>
+      {localWork.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="font-semibold">Other local work</h3>
+          <ul className="space-y-2">
+            {localWork.map(([id, edit]) => (
+              <li key={id}>
+                <Link href={`/bible-notes/${id}`} prefetch={false} className="text-primary underline">
+                  {edit.draft?.title || edit.queued?.values.title || edit.base.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Filters */}
       <div className="hidden md:block">
@@ -203,7 +223,7 @@ export default function BibleNotesPage() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {data?.items.map((note: BibleNote, index: number) => {
+          {data?.items.filter((note) => !edits?.[note.id]?.originalDeleted).map((note: BibleNote, index: number) => {
             const isExpanded = expandedId === note.id
             return (
               <div
@@ -216,6 +236,7 @@ export default function BibleNotesPage() {
                   size="icon"
                   className="absolute top-2 right-2 h-8 w-8 text-destructive opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity bg-card/80 z-10"
                   aria-label="Delete note"
+                  disabled={!canUseServer}
                   onClick={(e) => {
                     e.stopPropagation()
                     setDeleteId(note.id)
@@ -267,7 +288,7 @@ export default function BibleNotesPage() {
                           {getContentPreview(note.content, 260) || 'No content'}
                         </p>
                         <Button asChild variant="outline" size="sm" className="w-full sm:w-auto">
-                          <Link href={`/bible-notes/${note.id}`}>View Full Note</Link>
+                          <Link prefetch={false} href={`/bible-notes/${note.id}`}>View Full Note</Link>
                         </Button>
                       </div>
                     )}

@@ -1,7 +1,7 @@
 'use client'
 
 import { useQuery } from '@tanstack/react-query'
-import Link from 'next/link'
+import Link from '@/components/navigation/offline-link'
 import { format, parseISO } from 'date-fns'
 import { listBibleNotes } from '@bible-notes/pocketbase-client'
 import { listSermons } from '@bible-notes/pocketbase-client'

@@ -24,6 +24,7 @@ interface SermonEditorProps {
   error?: string
   initialView?: 'details' | 'notes'
   saveLabel: string
+  offlineDrafts?: boolean
 }
 
 export default function SermonEditor({
@@ -34,6 +35,7 @@ export default function SermonEditor({
   error,
   initialView = 'details',
   saveLabel,
+  offlineDrafts = false,
 }: SermonEditorProps) {
   const [view, setView] = useState(initialView)
   const topRef = useRef<HTMLDivElement>(null)
@@ -49,14 +51,14 @@ export default function SermonEditor({
 
   // Protect notes if the browser tab is accidentally closed before saving.
   useEffect(() => {
-    if (!isDirty) return
+    if (!isDirty || offlineDrafts) return
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [isDirty])
+  }, [isDirty, offlineDrafts])
 
   function changeView(next: 'details' | 'notes') {
     setView(next)
