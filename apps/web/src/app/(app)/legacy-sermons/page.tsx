@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Link from '@/components/navigation/offline-link'
+import CollectionRecovery from '@/components/forms/collection-recovery'
 import { useCollectionList } from '@/hooks/use-offline-collection'
 import { format, parseISO } from 'date-fns'
 import { listLegacySermons } from '@bible-notes/pocketbase-client'
@@ -16,7 +17,7 @@ export default function LegacySermonsPage() {
   const [page, setPage] = useState(1)
   const query = useDebounce(search, 300)
   const filters = { search: query, page }
-  const { data, isLoading, status } = useCollectionList('legacy_sermons', filters, () => listLegacySermons(query, page))
+  const { data, recovery, isLoading, status } = useCollectionList('legacy_sermons', filters, () => listLegacySermons(query, page))
   return <div className="space-y-6">
     <div><h2 className="text-2xl font-semibold">Legacy Sermons</h2><p className="text-muted-foreground">Sermon notes from the past. Imported dates are the dates the notes were created.</p></div>
     <nav aria-label="Sermon sections" className="flex gap-2 border-b pb-2">
@@ -24,6 +25,7 @@ export default function LegacySermonsPage() {
       <Button variant="secondary" asChild><Link href="/legacy-sermons" aria-current="page">Legacy Sermons</Link></Button>
     </nav>
     <p role="status" className="text-sm text-muted-foreground">{status}</p>
+    <CollectionRecovery collection="legacy_sermons" links={recovery} />
     <Input aria-label="Search legacy sermons" placeholder="Search title, notes, pastor or campus..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} />
     {isLoading && <p>Loading legacy sermons...</p>}
 

@@ -41,7 +41,7 @@ export function useBibleNoteLibrary() {
   const client = useQueryClient()
   const canDownload = !!account && online && isAuthenticated
 
-  const local = useQuery({
+  const local = useQuery<BibleNote[] | null>({
     queryKey: bibleNoteLibraryKey(account),
     queryFn: () => accessBibleNoteLibrary(account),
     enabled: !!account,

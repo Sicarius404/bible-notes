@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import Link from '@/components/navigation/offline-link'
+import CollectionRecovery from '@/components/forms/collection-recovery'
 import { useCollectionList } from '@/hooks/use-offline-collection'
 import { format, parseISO } from 'date-fns'
 import { listSmallGroupNotes, deleteSmallGroupNote } from '@bible-notes/pocketbase-client'
@@ -41,7 +42,7 @@ export default function SmallGroupsPage() {
     topic: debouncedTopic, date_from: dateFrom, date_to: dateTo,
     search: debouncedSearch, page, per_page: perPage,
   }
-  const { data, isLoading, status, canUseServer, local } = useCollectionList('small_group_notes', filters, () => listSmallGroupNotes(filters))
+  const { data, recovery, isLoading, status, canUseServer, local } = useCollectionList('small_group_notes', filters, () => listSmallGroupNotes(filters))
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteSmallGroupNote(id),
@@ -86,6 +87,7 @@ export default function SmallGroupsPage() {
   return (
     <div className="space-y-6">
       <p role="status" className="text-sm text-muted-foreground">{status}</p>
+      <CollectionRecovery collection="small_group_notes" links={recovery} />
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-semibold">Small Groups</h2>
         <div className="flex items-center gap-2">

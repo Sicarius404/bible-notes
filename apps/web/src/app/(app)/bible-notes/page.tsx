@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import Link from 'next/link'
+import Link from '@/components/navigation/offline-link'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
 import { listBibleNotes, deleteBibleNote } from '@bible-notes/pocketbase-client'
@@ -51,9 +51,6 @@ export default function BibleNotesPage() {
   const canUseServer = online && isAuthenticated
   const library = useBibleNoteLibrary()
   const { data: edits } = useBibleNoteEdits()
-  const localWork = Object.entries(edits ?? {}).filter(([, edit]) =>
-    edit.conflict?.server === null || (edit.originalDeleted && (edit.draft || edit.queued)),
-  )
   const filters = { page, per_page: 10, verse_ref: debouncedVerseRef, date_from: dateFrom, date_to: dateTo, search: debouncedSearch }
 
   const toggleExpand = useCallback((id: string) => {
@@ -67,6 +64,10 @@ export default function BibleNotesPage() {
   })
   const local = library.notes && searchBibleNoteLibrary(library.notes, filters)
   const data = (canUseServer ? remote.data ?? local : local) ?? undefined
+  const listed = new Set(data?.items.map((note) => note.id))
+  const localWork = Object.entries(edits ?? {}).filter(([id, edit]) =>
+    !!(edit.draft || edit.queued) && (edit.conflict?.server === null || edit.originalDeleted || !listed.has(id)),
+  )
   const isLoading = !data && (library.loading || (canUseServer && remote.isLoading))
 
   const queryClient = useQueryClient()
@@ -132,7 +133,7 @@ export default function BibleNotesPage() {
       </p>
       {localWork.length > 0 && (
         <section className="space-y-2">
-          <h3 className="font-semibold">Local work from deleted notes</h3>
+          <h3 className="font-semibold">Other local work</h3>
           <ul className="space-y-2">
             {localWork.map(([id, edit]) => (
               <li key={id}>

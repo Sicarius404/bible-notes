@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Link from '@/components/navigation/offline-link'
+import CollectionRecovery from '@/components/forms/collection-recovery'
 import { useCollectionList } from '@/hooks/use-offline-collection'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
@@ -56,7 +57,7 @@ export default function SermonsPage() {
     campus: campus || undefined, service_type: serviceType || undefined,
     date_from: dateFrom || undefined, date_to: dateTo || undefined, page, per_page: 10,
   }
-  const { data, isLoading, status, canUseServer, local } = useCollectionList('sermons', filters, () => listSermons(filters))
+  const { data, recovery, isLoading, status, canUseServer, local } = useCollectionList('sermons', filters, () => listSermons(filters))
 
   const queryClient = useQueryClient()
 
@@ -115,6 +116,7 @@ export default function SermonsPage() {
   return (
     <div className="space-y-6">
       <p role="status" className="text-sm text-muted-foreground">{status}</p>
+      <CollectionRecovery collection="sermons" links={recovery} />
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-semibold flex items-center gap-2">

@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import Link from '@/components/navigation/offline-link'
 import { format } from 'date-fns'
 import { ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'

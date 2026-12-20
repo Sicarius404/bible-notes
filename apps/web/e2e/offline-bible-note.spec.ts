@@ -603,6 +603,11 @@ test('a queued imported Legacy Sermon can be copied when the server deletes its 
   await records.delete(original.id)
   await context.setOffline(false)
   await expect(page.getByRole('heading', { name: 'Note deleted on another device' })).toBeVisible()
+  // A new page downloads a fresh library without the deleted server record.
+  await page.goto('/legacy-sermons')
+  await expect(page.getByRole('heading', { name: 'Other local work' })).toBeVisible()
+  await page.getByRole('link', { name: 'Imported notes', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Note deleted on another device' })).toBeVisible()
   await page.getByRole('button', { name: 'Save as a new note' }).click()
   const link = page.getByRole('link', { name: 'Open synced note' })
   await expect(link).toBeVisible()

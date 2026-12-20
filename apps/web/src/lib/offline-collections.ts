@@ -112,3 +112,14 @@ export function acknowledgeCollectionSave(state: OfflineCollection, key: string,
       : { ...state.work, [key]: savedWork },
   }
 }
+
+// A refresh may remove the server record while the device still owns a draft
+// or a submission. Keep that work reachable without changing server pagination.
+export function collectionRecoveryLinks(state: OfflineCollection | undefined, visible: { id: string }[]) {
+  const listed = new Set(visible.map(({ id }) => id))
+  return Object.entries(state?.work ?? {}).flatMap(([id, work]) => {
+    const values = (work.draft ?? work.next ?? work.queued)?.values
+    if (!values || id === 'new' || listed.has(id) || (work.queued && listed.has(work.queued.id))) return []
+    return [{ id, values }]
+  })
+}

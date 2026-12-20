@@ -19,7 +19,7 @@ import { useBibleNoteEdit, useBibleNoteEdits } from '@/hooks/use-bible-note-edit
 import { createBibleNoteId } from '@/lib/offline-bible-note-sync'
 import type { BibleNoteConflictChoice } from '@/lib/bible-note-conflict'
 import { useAuth } from '@/components/providers/pocketbase-provider'
-import Link from 'next/link'
+import Link from '@/components/navigation/offline-link'
 
 function subscribeToDocumentPath() {
   return () => {}

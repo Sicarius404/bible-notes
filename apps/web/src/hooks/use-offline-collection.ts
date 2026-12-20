@@ -9,7 +9,7 @@ import { prepareNoteShells } from '@/lib/bible-note-shell'
 import { accessOfflineCollection } from '@/lib/offline-bible-note-storage'
 import { createBibleNoteId } from '@/lib/offline-bible-note-sync'
 import {
-  acknowledgeCollectionSave, collectionValues, noteCollections, searchCollection,
+  acknowledgeCollectionSave, collectionRecoveryLinks, collectionValues, noteCollections, searchCollection,
   type CollectionFilters, type CollectionNote, type CollectionValues,
   type NoteCollection, type OfflineCollection,
 } from '@/lib/offline-collections'
@@ -153,7 +153,7 @@ export function useCollectionList<K extends NoteCollection>(
   })
   const submitted = Object.values(local.data?.work ?? {}).flatMap((item) => {
     const pending = item.next ?? item.queued
-    if (!pending) return []
+    if (!pending || item.conflict?.server === null) return []
     return [{
       ...pending.base,
       id: pending.id,
@@ -171,7 +171,8 @@ export function useCollectionList<K extends NoteCollection>(
     : downloads.downloading ? `Preparing ${label} for offline use…`
       : downloads.failed ? `Couldn’t prepare ${label} for offline use`
         : `${label} offline library is unavailable`
-  return { data, isLoading: !data && (local.isPending || (canUseServer && remote.isLoading)), status, canUseServer, local }
+  const recovery = collectionRecoveryLinks(local.data, data?.items ?? [])
+  return { data, recovery, isLoading: !data && (local.isPending || (canUseServer && remote.isLoading)), status, canUseServer, local }
 }
 
 export function useCollectionRecord<K extends NoteCollection>(collection: K, id: string) {

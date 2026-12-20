@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Link from '@/components/navigation/offline-link'
+import CollectionRecovery from '@/components/forms/collection-recovery'
 import { useCollectionList } from '@/hooks/use-offline-collection'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
@@ -45,7 +46,7 @@ export default function RevelationsPage() {
   }
 
   const filters = { page, per_page: 10, date_from: dateFrom, date_to: dateTo, search: debouncedSearch }
-  const { data, isLoading, status, canUseServer, local } = useCollectionList('revelations', filters, () => listRevelations(filters))
+  const { data, recovery, isLoading, status, canUseServer, local } = useCollectionList('revelations', filters, () => listRevelations(filters))
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteRevelation(id),
@@ -78,6 +79,7 @@ export default function RevelationsPage() {
   return (
     <div className="space-y-6">
       <p role="status" className="text-sm text-muted-foreground">{status}</p>
+      <CollectionRecovery collection="revelations" links={recovery} />
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-semibold">Revelations</h2>
