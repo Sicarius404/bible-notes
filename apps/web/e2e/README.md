@@ -31,7 +31,11 @@ On 2026-12-20, commit `997b51f` passed the production web build with Node 26.15.
 
 ### Installed device checks
 
-Use a production build on an HTTPS test origin and a PocketBase test account. Seed records in Bible Notes, Sermons, Small Groups, Revelations, and Legacy Sermons. Leave at least one record in each area unopened on each device.
+Use [Bible Notes staging](https://bible-dev.zonit.co.za) for device tests. In Coolify, open **Ziel Server Projects → development** and match the finished deployment's commit to the merge on `dev`. Record that commit with the device results. Check that [PocketBase health](https://bible-dev.zonit.co.za/api/health) returns HTTP 200.
+
+Install from the staging address on both phones. Use a separate test account and synthetic notes. Staging has its own PocketBase database. Sign in to the same test account on both devices for conflict checks.
+
+Seed records in Bible Notes, Sermons, Small Groups, Revelations, and Legacy Sermons. Leave at least one record in each area unopened on each device.
 
 | Installation | Device, OS, and browser version | Result |
 | --- | --- | --- |
