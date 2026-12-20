@@ -46,3 +46,13 @@ Complete the following on both installations and record the device, build commit
 5. From a second session, edit or delete a record with a queued save. Verify the two versions in the conflict view, both version choices, and both deletion choices on separate records.
 6. Sign out offline and confirm the first account’s library and work are hidden. Reconnect and sign in with a different account. Verify isolation, then return to the first account and confirm its local draft and queued save are recovered.
 7. Confirm lint, type checks, web tests, and the production web build before opening the release pull request.
+
+### Additional recovery checks
+
+- Repeat the offline launch after the test session expires. Browse, edit and save offline. Reconnect and check that no write is sent until the original account signs back in.
+- With Wi-Fi only selected, confirm that cellular pauses library downloads while a queued save still syncs. Test the manual fallback on a browser that does not report its connection type.
+- Delete a queued note from a second device. Refresh the library, leave the editor and reopen the conflict from the list. Check **Other local work** when the original is missing. Repeat with a draft typed after Save, choose **Keep deletion** and confirm the draft is recoverable.
+- While reviewing an edit conflict, change the server version again. Keeping the local version must request a fresh review.
+- Check that JSON import and deletion are unavailable offline. Record expected and observed results separately for each device.
+
+Run `node --test server/tests/offline-save.test.mjs` from the repository root for deterministic route checks. These use in-memory records. Run the PocketBase browser suite above for database, auth and service worker coverage.
