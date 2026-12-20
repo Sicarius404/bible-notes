@@ -1,0 +1,61 @@
+services:
+  bible-dev-pocketbase:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.pocketbase
+    container_name: bible-notes-dev-pb
+    restart: unless-stopped
+    volumes:
+      - /var/lib/coolify/volumes/bible-notes-dev/pb_data:/pb_data
+      - /var/lib/coolify/volumes/bible-notes-dev/pb_public:/pb_public
+      # Migrations are baked into the image at /pb_migrations — no bind mount needed
+    environment:
+      - TZ=UTC
+      - PB_SETTINGS_METRICS_ENABLED=false
+      - PB_ADMIN_EMAIL=${PB_ADMIN_EMAIL:-admin@bible-dev.zonit.co.za}
+      - PB_ADMIN_PASSWORD=${PB_ADMIN_PASSWORD:?Set a unique staging password in Coolify}
+    # NO command override — let the entrypoint set --dir, --publicDir, --hooksDir, and auto-create superuser
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8090/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.bible-dev-pb.rule=Host(`bible-dev.zonit.co.za`) && (PathPrefix(`/api/`) || PathPrefix(`/_/`))"
+      - "traefik.http.routers.bible-dev-pb.tls=true"
+      - "traefik.http.routers.bible-dev-pb.tls.certresolver=letsencrypt"
+      - "traefik.http.services.bible-dev-pb.loadbalancer.server.port=8090"
+
+  bible-dev-web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        - NEXT_PUBLIC_APP_URL=https://bible-dev.zonit.co.za
+        - NEXT_PUBLIC_POCKETBASE_URL=https://bible-dev.zonit.co.za
+    container_name: bible-notes-dev-web
+    restart: unless-stopped
+    environment:
+      - POCKETBASE_URL=http://bible-dev-pocketbase:8090
+      - NEXT_PUBLIC_POCKETBASE_URL=https://bible-dev.zonit.co.za
+      - NEXT_PUBLIC_APP_URL=https://bible-dev.zonit.co.za
+      - NEXT_PUBLIC_BIBLE_GATEWAY_URL=https://www.biblegateway.com/passage/
+      - NEXT_PUBLIC_DEFAULT_BIBLE_VERSION=NIV
+    depends_on:
+      bible-dev-pocketbase:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.bible-dev-web.rule=Host(`bible-dev.zonit.co.za`)"
+      - "traefik.http.routers.bible-dev-web.tls=true"
+      - "traefik.http.routers.bible-dev-web.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.bible-dev-web.priority=1"
+      - "traefik.http.services.bible-dev-web.loadbalancer.server.port=3000"
