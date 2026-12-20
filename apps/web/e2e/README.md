@@ -23,12 +23,13 @@ Playwright uses bundled headless Chromium by default. The workflow creates test 
 
 ## BIB-17 installed PWA release evidence
 
-Automated results on 2026-11-27 with the production web build, headless Chromium, and PocketBase in OrbStack:
+On 2026-12-20, commit `997b51f` passed the production web build with Node 26.15.1. Playwright ran against isolated PocketBase 0.37.2 in OrbStack using headless desktop Chrome 159.0.8154.110 (`PLAYWRIGHT_CHANNEL=chrome`).
 
-- 16 Playwright scenarios passed, covering offline launch, every note area, conflict resolution, retries, account isolation, and library download preferences.
-- 39 web unit tests passed.
-- Type checks passed in all four packages. Web and mobile lint passed with existing warnings. The production web build passed.
+- All 16 Playwright scenarios passed, including reopening a deleted Legacy Sermon from **Other local work** after a refresh and saving it as a new note.
+- All 42 web tests and 5 in-memory PocketBase handler tests passed.
+- TypeScript passed in all four packages. ESLint reported 5 web warnings and 31 mobile warnings with no errors.
 
+### Installed device checks
 
 Use a production build on an HTTPS test origin and a PocketBase test account. Seed records in Bible Notes, Sermons, Small Groups, Revelations, and Legacy Sermons. Leave at least one record in each area unopened on each device.
 
