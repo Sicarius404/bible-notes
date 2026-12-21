@@ -182,6 +182,49 @@ test('recovers expired offline work and syncs only after the original account re
   expect((await notes.getOne(note.id)).title).toBe('Private queued edit')
 })
 
+test('logs in with a new password after the server revokes a cached token without losing queued edits', async ({ page, context }) => {
+  const account = await testAccount()
+  const { pb, email, password } = account
+  const owner = pb.authStore.record!.id
+  const note = await pb.collection('bible_notes').create({
+    title: 'Before password change', date: '2026-11-27',
+    verse_refs: ['John 14:27'], content: '<p>Offline observations.</p>', user_id: owner,
+  })
+  await loginAs(page, account)
+  await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Bible Notes available offline$/ })).toBeVisible()
+  await page.goto(`/bible-notes/${note.id}`)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await context.setOffline(true)
+  await page.getByLabel('Title', { exact: true }).fill('Queued through password change')
+  await page.getByRole('button', { name: 'Save Changes' }).click()
+  await expect(page.getByText('Waiting to sync', { exact: true })).toBeVisible()
+
+  const newPassword = randomUUID()
+  await pb.collection('users').update(owner, {
+    oldPassword: password, password: newPassword, passwordConfirm: newPassword,
+  })
+  const cachedToken = await page.evaluate(() => JSON.parse(localStorage.getItem('pocketbase_auth')!).token as string)
+  const denied = await fetch(`${pocketbaseUrl}/api/collections/bible_notes/records/${note.id}`, {
+    headers: { Authorization: cachedToken },
+  })
+  expect(denied.status).toBe(401)
+  const fresh = new PocketBase(pocketbaseUrl)
+  await fresh.collection('users').authWithPassword(email, newPassword)
+  expect((await fresh.collection('bible_notes').getOne(note.id)).title).toBe('Before password change')
+
+  await context.setOffline(false)
+  const authRequests: Array<string | undefined> = []
+  page.on('request', request => {
+    if (request.url().endsWith('/auth-with-password')) authRequests.push(request.headers().authorization)
+  })
+  await loginAs(page, { email, password: newPassword })
+  expect(authRequests).toEqual([undefined])
+  await expect.poll(async () => (await fresh.collection('bible_notes').getOne(note.id)).title)
+    .toBe('Queued through password change')
+  expect(await fresh.collection('bible_notes').getFullList()).toHaveLength(1)
+})
+
 test('recovers an offline Bible Note and syncs it once after a lost response', async ({ context, page }) => {
   const pb = await signIn(page)
   await page.getByRole('link', { name: 'Bible Notes', exact: true }).click()

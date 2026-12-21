@@ -1,12 +1,19 @@
-FROM ghcr.io/muchobien/pocketbase:0.37.2
+FROM alpine:3.23 AS download
+ARG TARGETARCH
+RUN apk add --no-cache ca-certificates curl unzip
+COPY download-pocketbase.sh /tmp/download-pocketbase.sh
+RUN /tmp/download-pocketbase.sh /release linux "$TARGETARCH"
 
-# Bake hooks into the image so bind-mount fsnotify events don't cause restart loops
+FROM alpine:3.23
+RUN apk add --no-cache ca-certificates tzdata \
+ && mkdir -p /pb_data /pb_public
+COPY --from=download /release/pocketbase /usr/local/bin/pocketbase
+COPY LICENSE.md /usr/share/licenses/pocketbase/LICENSE.md
+
+# Bake hooks and migrations into the image for stable deployment startup.
 COPY ./hooks /pb_hooks
-
-# Bake migrations into the image at a fixed path
 COPY ./pb_migrations /pb_migrations
-
-# Use custom entrypoint to add --migrationsDir without losing superuser auto-creation
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+EXPOSE 8090
 ENTRYPOINT ["/entrypoint.sh"]

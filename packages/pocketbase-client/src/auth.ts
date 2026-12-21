@@ -1,3 +1,4 @@
+import PocketBase, { BaseAuthStore } from 'pocketbase'
 import { getPocketBase, resetPocketBase } from './client'
 
 export interface AuthUser {
@@ -9,14 +10,28 @@ export interface AuthUser {
   updated: string
 }
 
+// PocketBase >=0.42 rejects stale Authorization tokens even on public
+// endpoints. Use a memory-only client without the saved account's token;
+// replace the remembered session only once sign-in succeeds.
+function guestClient(pb: PocketBase) {
+  return new PocketBase(pb.baseURL, new BaseAuthStore())
+}
+
+async function signInWithPassword(pb: PocketBase, guest: PocketBase, email: string, password: string) {
+  const { token, record } = await guest.collection('users').authWithPassword(email, password)
+  pb.authStore.save(token, record)
+  return mapUser(record)
+}
+
 /**
  * Sign up a new user with email and password.
  */
 export async function signUp(email: string, password: string, name?: string): Promise<AuthUser> {
   const pb = getPocketBase()
+  const guest = guestClient(pb)
   let record
   try {
-    record = await pb.collection('users').create({
+    record = await guest.collection('users').create({
       email,
       password,
       passwordConfirm: password,
@@ -27,18 +42,16 @@ export async function signUp(email: string, password: string, name?: string): Pr
   }
 
   try {
-    await pb.collection('users').authWithPassword(email, password)
+    return await signInWithPassword(pb, guest, email, password)
   } catch (err) {
     // Attempt cleanup of orphaned record
     try {
-      await pb.collection('users').delete(record.id)
+      await guest.collection('users').delete(record.id)
     } catch {
       // Ignore cleanup failure
     }
     throw new Error('Account created but auto-login failed. Please log in manually.')
   }
-
-  return mapUser(pb.authStore.record)
 }
 
 /**
@@ -46,8 +59,7 @@ export async function signUp(email: string, password: string, name?: string): Pr
  */
 export async function logIn(email: string, password: string): Promise<AuthUser> {
   const pb = getPocketBase()
-  await pb.collection('users').authWithPassword(email, password)
-  return mapUser(pb.authStore.record)
+  return signInWithPassword(pb, guestClient(pb), email, password)
 }
 
 /**
@@ -80,8 +92,7 @@ export function isAuthenticated(): boolean {
  * Request a password reset email.
  */
 export async function requestPasswordReset(email: string): Promise<void> {
-  const pb = getPocketBase()
-  await pb.collection('users').requestPasswordReset(email)
+  await guestClient(getPocketBase()).collection('users').requestPasswordReset(email)
 }
 
 /**

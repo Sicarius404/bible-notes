@@ -30,6 +30,9 @@ export function getPocketBase(url?: string): PocketBase {
   }
 
   pbInstance = new PocketBase(pbUrl)
+  // Offline caches and queues are scoped to the remembered user's identity.
+  // A rejected request must not erase it; explicit sign-out still clears it.
+  pbInstance.autoClearAuthStore(false)
   return pbInstance
 }
 
