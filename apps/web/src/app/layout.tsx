@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import { Inter, Fraunces } from 'next/font/google'
 import './globals.css'
+import { appBrand } from '@/lib/app-brand'
 import { Providers } from '@/components/providers/providers'
 import BibleGatewayRefTagger from '@/components/integrations/bible-gateway-ref-tagger'
 
@@ -8,26 +9,26 @@ const inter = Inter({ subsets: ['latin'], variable: '--font-inter' })
 const fraunces = Fraunces({ subsets: ['latin'], variable: '--font-fraunces' })
 
 export const metadata: Metadata = {
-  title: 'Bible Notes',
+  title: appBrand.name,
   description: 'Your Bible study companion — notes, sermons, reading plans, and revelations',
-  manifest: '/manifest.json',
+  manifest: appBrand.manifest,
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Bible Notes',
+    title: appBrand.name,
   },
   icons: {
     icon: [
-      { url: '/icon.svg', type: 'image/svg+xml' },
-      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { url: appBrand.iconSvg, type: 'image/svg+xml' },
+      { url: appBrand.icon192, sizes: '192x192', type: 'image/png' },
+      { url: appBrand.icon512, sizes: '512x512', type: 'image/png' },
     ],
-    apple: '/apple-touch-icon.png',
+    apple: appBrand.appleIcon,
   },
 }
 
 export const viewport: Viewport = {
-  themeColor: '#b5821e',
+  themeColor: appBrand.themeColor,
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
@@ -35,7 +36,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-app-variant={appBrand.variant} suppressHydrationWarning>
       <body className={`${inter.variable} ${fraunces.variable} font-sans antialiased bg-background text-foreground`} suppressHydrationWarning>
         <BibleGatewayRefTagger />
         <Providers>{children}</Providers>

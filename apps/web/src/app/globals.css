@@ -301,6 +301,34 @@ body {
   --color-sidebar-accent-foreground: #e6b450;
 }
 
+/* Dev deployment only. Preserve the production gold palette above. */
+:root[data-app-variant="dev"] {
+  --color-primary: #166534;
+  --color-primary-foreground: #ffffff;
+  --color-accent: #dcfce7;
+  --color-accent-foreground: #166534;
+  --color-ring: #15803d;
+  --color-sidebar-accent: #dcfce7;
+  --color-sidebar-accent-foreground: #166534;
+  --app-brand-glow: 21, 128, 61;
+}
+
+:root.dark[data-app-variant="dev"] {
+  --color-primary: #86efac;
+  --color-primary-foreground: #052e16;
+  --color-accent: #102c1b;
+  --color-accent-foreground: #86efac;
+  --color-ring: #86efac;
+  --color-sidebar-accent: #102c1b;
+  --color-sidebar-accent-foreground: #86efac;
+  --app-brand-glow: 134, 239, 172;
+}
+
+:root[data-app-variant="dev"] body {
+  background-image: radial-gradient(circle at top right, rgba(var(--app-brand-glow), 0.10) 0%, transparent 50%),
+                    radial-gradient(circle at bottom left, rgba(var(--app-brand-glow), 0.05) 0%, transparent 40%);
+}
+
 /* BibleGateway RefTagger injects its hover popover into the page. Keep the
    external tooltip readable when the app is using its dark theme. */
 .dark .bg_popup,
@@ -336,10 +364,10 @@ body {
 
 .dark .bg_popup a,
 .dark .bg_popup-content-bible a {
-  color: #e6b450 !important;
+  color: var(--color-primary) !important;
 }
 
 .dark .bg_popup-footer {
-  background-color: #211a0e !important;
+  background-color: var(--color-accent) !important;
   color: #f5f5f4 !important;
 }
