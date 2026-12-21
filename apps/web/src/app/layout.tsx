@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import { Inter, Fraunces } from 'next/font/google'
 import './globals.css'
-import { appBrand } from '@/lib/app-brand'
+import { appBrand, APP_MANIFEST_PATH } from '@/lib/app-brand'
 import { Providers } from '@/components/providers/providers'
 import BibleGatewayRefTagger from '@/components/integrations/bible-gateway-ref-tagger'
 
@@ -11,7 +11,7 @@ const fraunces = Fraunces({ subsets: ['latin'], variable: '--font-fraunces' })
 export const metadata: Metadata = {
   title: appBrand.name,
   description: 'Your Bible study companion — notes, sermons, reading plans, and revelations',
-  manifest: appBrand.manifest,
+  manifest: APP_MANIFEST_PATH,
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',

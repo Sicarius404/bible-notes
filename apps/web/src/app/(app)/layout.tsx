@@ -18,6 +18,7 @@ import {
   LogOut,
   Menu,
 } from 'lucide-react'
+import { appBrand } from '@/lib/app-brand'
 import { cn } from '@/lib/utils'
 import { usePrepareBibleNoteLibrary } from '@/hooks/use-bible-note-library'
 import { usePrepareOfflineCollections } from '@/hooks/use-offline-collection'
@@ -51,6 +52,15 @@ function NavLink({ href, label, icon: Icon }: { href: string; label: string; ico
   )
 }
 
+function DevBadge() {
+  if (appBrand.variant !== 'dev') return null
+  return (
+    <span className="rounded border border-primary/30 bg-accent px-1.5 py-0.5 text-xs font-bold text-accent-foreground">
+      DEV
+    </span>
+  )
+}
+
 function NavContent({ onClick }: { onClick?: () => void }) {
   const { user, logout } = useAuth()
   const router = useRouter()
@@ -65,7 +75,7 @@ function NavContent({ onClick }: { onClick?: () => void }) {
     <div className="flex flex-col h-full">
       <div className="mb-8 flex items-start justify-between">
         <div>
-          <h1 className="font-display text-xl font-semibold">Bible Notes</h1>
+          <h1 className="inline-flex items-center gap-2 font-display text-xl font-semibold">Bible Notes <DevBadge /></h1>
           <div className="heading-rule mt-2" />
           <p className="text-sm text-muted-foreground mt-2">{user?.name || user?.email}</p>
         </div>
@@ -134,7 +144,7 @@ function SignedInLayout({ children, sessionExpired }: { children: React.ReactNod
             <NavContent onClick={() => setIsMobileNavOpen(false)} />
           </SheetContent>
         </Sheet>
-        <h1 className="font-display text-lg font-semibold">Bible Notes</h1>
+        <h1 className="inline-flex items-center gap-2 font-display text-lg font-semibold">Bible Notes <DevBadge /></h1>
         <div className="ml-auto">
           <ThemeToggle />
         </div>

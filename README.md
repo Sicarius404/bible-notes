@@ -15,7 +15,9 @@ service worker (`next-pwa`) — all already configured in `apps/web`.
 ### Distinguishing staging from production
 
 The staging Compose build sets `NEXT_PUBLIC_APP_VARIANT=dev`: it uses green
-accents and a green **Bible Dev** install icon. Production and unmarked
+accents, a **DEV** label, and a green **Bible Dev** install icon. Both builds
+use the same `/manifest.json` path on their respective origins so existing
+installs can still receive updates. Production and unmarked
 builds keep the original gold **Bible Notes** identity. To preview the dev
 branding locally, set the variable before starting or building the web app.
 An already-installed staging shortcut may keep its old name or icon until

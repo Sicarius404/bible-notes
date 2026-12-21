@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 // @ts-expect-error TS5097 - these tests are executed directly by Node.
-import { getAppBrand } from './app-brand.ts'
+import { APP_MANIFEST_PATH, getAppBrand, getAppManifestRewrites } from './app-brand.ts'
 
 const readAsset = (path: string) => readFileSync(new URL(`../../public${path}`, import.meta.url))
 
@@ -11,20 +11,25 @@ test('only an explicitly dev build uses the green identity', () => {
     const brand = getAppBrand(input)
     assert.equal(brand.name, 'Bible Notes')
     assert.equal(brand.themeColor, '#b5821e')
-    assert.equal(brand.manifest, '/manifest.json')
+    assert.equal(brand.manifestAsset, '/manifest.json')
     assert.equal(brand.variant, undefined)
+    assert.deepEqual(getAppManifestRewrites(input), { beforeFiles: [] })
   }
   const dev = getAppBrand('dev')
   assert.equal(dev.name, 'Bible Notes Dev')
   assert.equal(dev.themeColor, '#166534')
-  assert.equal(dev.manifest, '/manifest-dev.json')
+  assert.equal(dev.manifestAsset, '/manifest-dev.json')
   assert.equal(dev.variant, 'dev')
+  assert.equal(APP_MANIFEST_PATH, '/manifest.json')
+  assert.deepEqual(getAppManifestRewrites('dev'), {
+    beforeFiles: [{ source: '/manifest.json', destination: '/manifest-dev.json' }],
+  })
 })
 
 test('both install manifests match the page metadata and refer to valid icon assets', () => {
   for (const variant of [undefined, 'dev']) {
     const brand = getAppBrand(variant)
-    const manifest = JSON.parse(readAsset(brand.manifest).toString('utf8'))
+    const manifest = JSON.parse(readAsset(brand.manifestAsset).toString('utf8'))
     assert.equal(manifest.name, brand.name)
     assert.equal(manifest.short_name, brand.shortName)
     assert.equal(manifest.theme_color, brand.themeColor)
