@@ -4,13 +4,13 @@ These helpers require a Unix-like host and Python 3.9 or later. The backend imag
 
 ## Back up
 
-With PocketBase running, provide `POCKETBASE_URL` and explicit `POCKETBASE_ADMIN_EMAIL` and `POCKETBASE_ADMIN_PASSWORD` in the job's protected environment (`PB_ADMIN_EMAIL` and `PB_ADMIN_PASSWORD` are also recognized). The URL defaults to `http://127.0.0.1:8090`. Use HTTPS off loopback.
+With PocketBase running, provide `POCKETBASE_URL` and explicit `POCKETBASE_ADMIN_EMAIL` and `POCKETBASE_ADMIN_PASSWORD` in the job's protected environment (`PB_ADMIN_EMAIL` and `PB_ADMIN_PASSWORD` are also recognized). The URL defaults to `http://127.0.0.1:8090`. Use HTTPS off loopback. The backup job connects directly and does not forward administrator credentials through an environment proxy.
 
 ```bash
 ./scripts/backup.sh --output-dir /path/to/protected/backups
 ```
 
-PocketBase makes a transactional snapshot through its [backup API](https://pocketbase.io/docs/api-backups/). The script obtains a file token, downloads the named archive, checks the ZIP and SQLite header, and publishes it only after validation. It does not start/stop PocketBase, copy a live database, or prune archives. Plan separate retention for local copies and PocketBase server-side copies; API creation retains a copy on the server. Restrict access to backup files and keep a verified copy off-host. Optional remotely stored uploaded files are not included unless separately backed up. A successful ZIP check is not a restore rehearsal.
+PocketBase makes a transactional snapshot through its [backup API](https://pocketbase.io/docs/api-backups/). The script obtains a file token, downloads the named archive, checks ZIP integrity, SQLite database integrity and the PocketBase catalog, and publishes it only after validation. It does not start/stop PocketBase, copy a live database, or prune archives. Plan separate retention for local copies and PocketBase server-side copies; API creation retains a copy on the server. Restrict access to backup files and keep a verified copy off-host. Optional remotely stored uploaded files are not included unless separately backed up. A successful ZIP check is not a restore rehearsal.
 
 ## Rehearse or recover
 
@@ -20,7 +20,7 @@ Start with a **disposable stopped PocketBase instance and synthetic data**. Stop
 ./scripts/restore.sh /path/to/verified.zip --data-dir /path/to/stopped/pb_data --offline
 ```
 
-The helper accepts native PocketBase archives and legacy archives with one `pb_data/` wrapper. It rejects invalid archives, unsafe members and invalid databases, then stages the checked files beside the target. Only after you type `RESTORE` does it rename the original directory to a separately named sibling and promote the staging directory. A failed promotion restores the original path if possible. Leave enough free space for the extracted archive and keep the original directory until you've restarted PocketBase and verified records, uploads and permissions. On a crash or failed health check, stop services again and recover from the printed prior directory; no automatic deletion is performed.
+The helper accepts native PocketBase archives and legacy archives with one `pb_data/` wrapper. It rejects invalid archives, unsafe members and invalid databases, then stages the checked files beside the target. Only after you type `RESTORE` does it rename the original directory to a separately named sibling and promote the staging directory. A failed promotion restores the original path if possible. Existing paths keep their Unix ownership and access modes; new paths use the existing database owner and access policy. Run with enough permissions to restore those owners. Custom ACLs, extended attributes and SELinux labels are not copied; reapply them before starting if your host requires them. Leave enough free space for the extracted archive and keep the original directory until you've restarted PocketBase and verified records, uploads and permissions. On a crash or failed health check, stop services again and recover from the printed prior directory; no automatic deletion is performed.
 
 ## Regression tests
 

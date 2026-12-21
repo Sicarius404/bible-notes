@@ -23,7 +23,11 @@ import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXCLUDED_ROOTS = {"backups", ".pb_temp_to_delete", ".autocert_cache", "lost+found"}
-SQLITE_MAGIC = b"SQLite format 3\x00"
+SQLITE_ENTRIES = {
+    name + suffix
+    for name in ("data.db", "auxiliary.db")
+    for suffix in ("", "-wal", "-shm", "-journal")
+}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -111,14 +115,12 @@ def archive_entries(archive):
 
 
 def validate_download(path):
-    with zipfile.ZipFile(path) as archive:
-        entries = archive_entries(archive)
-        db = next(entry for entry, p in entries if p == PurePosixPath("data.db"))
-        with archive.open(db) as file:
-            if file.read(len(SQLITE_MAGIC)) != SQLITE_MAGIC:
-                raise ValueError("Archive data.db is not a SQLite database.")
-        if archive.testzip() is not None:
-            raise ValueError("Archive is corrupt.")
+    # Validate the full ZIP, then extract the databases and their sidecars for the
+    # same checks used by restore. A SQLite signature alone does not prove recovery.
+    with tempfile.TemporaryDirectory(prefix=".database-check-", dir=path.parent) as scratch:
+        stage = Path(scratch)
+        extract_backup(path, stage, database_only=True)
+        validate_data_dir(stage)
 
 
 def create_backup(output):
@@ -127,7 +129,8 @@ def create_backup(output):
     if not email or not password:
         raise ValueError("Set explicit PocketBase superuser email and password variables.")
     url = backup_url()
-    opener = urllib.request.build_opener(NoRedirect())
+    # Do not let HTTP_PROXY relay a loopback request containing credentials.
+    opener = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}))
     with request(opener, url + "/api/collections/_superusers/auth-with-password",
                  method="POST", body={"identity": email, "password": password}) as response:
         auth = token_from(response)
@@ -181,10 +184,15 @@ def validate_database(database, require_pocketbase=False):
             raise ValueError("data.db is not a PocketBase application database.")
 
 
-def stage_backup(source, stage):
+def extract_backup(source, stage, database_only=False):
     with zipfile.ZipFile(source) as archive:
-        for entry, path in archive_entries(archive):
+        entries = archive_entries(archive)
+        if database_only and archive.testzip() is not None:
+            raise ValueError("Archive is corrupt.")
+        for entry, path in entries:
             if path.parts[0] in EXCLUDED_ROOTS:
+                continue
+            if database_only and (len(path.parts) != 1 or path.name not in SQLITE_ENTRIES):
                 continue
             target = stage.joinpath(*path.parts)
             if entry.is_dir():
@@ -195,9 +203,46 @@ def stage_backup(source, stage):
                     shutil.copyfileobj(in_file, out)
                     out.flush()
                     os.fsync(out.fileno())
-    validate_database(stage / "data.db", require_pocketbase=True)
-    if (stage / "auxiliary.db").is_file():
-        validate_database(stage / "auxiliary.db")
+
+def validate_data_dir(data):
+    validate_database(data / "data.db", require_pocketbase=True)
+    if (data / "auxiliary.db").is_file():
+        validate_database(data / "auxiliary.db")
+
+
+def restore_permissions(stage, data, root_info, db_info):
+    # A bind directory may be root:group while the DB belongs to the application's
+    # service user. Keep existing modes/owners and use DB permissions for new entries.
+    db_mode = db_info.st_mode & 0o666 if db_info else 0
+    default_file = db_mode or 0o600
+    default_dir = default_file | ((default_file & 0o444) >> 2) | ((default_file & 0o222) >> 1)
+    existing = {(): root_info}
+
+    def existing_info(parts):
+        if parts not in existing:
+            parent = existing_info(parts[:-1])
+            try:
+                existing[parts] = (
+                    data.joinpath(*parts).lstat()
+                    if parent is not None and stat.S_ISDIR(parent.st_mode) else None
+                )
+            except FileNotFoundError:
+                existing[parts] = None
+        return existing[parts]
+
+    for path in sorted([*stage.rglob("*"), stage], key=lambda p: len(p.parts), reverse=True):
+        directory = path.is_dir()
+        prior = existing_info(path.relative_to(stage).parts)
+        same_type = prior and (stat.S_ISDIR(prior.st_mode) if directory else stat.S_ISREG(prior.st_mode))
+        owner = prior if same_type else (db_info or root_info)
+        if same_type:
+            mode = prior.st_mode & (0o3777 if directory else 0o666)
+        else:
+            mode = default_dir if directory else default_file
+        current = path.stat()
+        if (current.st_uid, current.st_gid) != (owner.st_uid, owner.st_gid):
+            os.chown(path, owner.st_uid, owner.st_gid)
+        path.chmod(mode)
 
 
 def restore_backup(source, target, offline):
@@ -210,23 +255,21 @@ def restore_backup(source, target, offline):
     data = target.resolve(strict=True)
     if data == data.parent or os.path.ismount(data):
         raise ValueError("Choose the named host-side data directory, not a filesystem mount root.")
-    # Copy the target directory's ownership into the staging tree before any replacement.
-    owner = data.stat()
     # Confirm that the operator chose data, not an arbitrary nonempty directory.
-    if any(data.iterdir()) and not (data / "data.db").is_file():
-        raise ValueError("A nonempty restore destination must already contain PocketBase data.db.")
+    if any(data.iterdir()) and ((data / "data.db").is_symlink() or not (data / "data.db").is_file()):
+        raise ValueError("A nonempty restore destination must contain a regular PocketBase data.db.")
 
     with (data.parent / ("." + data.name + ".restore.lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with tempfile.TemporaryDirectory(prefix=".pb-restore-", dir=data.parent) as scratch:
             stage = Path(scratch) / "data"
             stage.mkdir()
-            stage_backup(source, stage)
-            for path in [*stage.rglob("*"), stage]:
-                entry = path.stat()
-                if (entry.st_uid, entry.st_gid) != (owner.st_uid, owner.st_gid):
-                    os.chown(path, owner.st_uid, owner.st_gid)
-            stage.chmod((owner.st_mode & 0o777) | 0o700)
+            extract_backup(source, stage)
+            validate_data_dir(stage)
+            root_info = data.stat()
+            database = data / "data.db"
+            db_info = database.lstat() if database.is_file() else None
+            restore_permissions(stage, data, root_info, db_info)
 
             print(f"Validated {source.resolve()}. Replace stopped PocketBase data at {data}?")
             if input("Type RESTORE to proceed: ") != "RESTORE":

@@ -8,10 +8,12 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import tempfile
 import unittest
 from unittest import mock
 import urllib.error
+import urllib.request
 import zipfile
 
 
@@ -109,6 +111,46 @@ class BackupRestoreTests(unittest.TestCase):
             with self.assertRaises(zipfile.BadZipFile):
                 ops.create_backup(self.output)
         self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_sqlite_signature_does_not_pass_as_a_valid_backup(self):
+        path = self.root / "valid-header.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("data.db", b"SQLite format 3\x00" + b"truncated")
+        with self.assertRaises(sqlite3.DatabaseError):
+            ops.validate_download(path)
+
+    def test_unrelated_sqlite_is_not_a_pocketbase_backup(self):
+        other = self.root / "other.db"
+        with contextlib.closing(sqlite3.connect(other)) as db:
+            db.execute("CREATE TABLE unrelated (text TEXT)")
+        path = self.root / "unrelated.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.write(other, "data.db")
+        with self.assertRaisesRegex(ValueError, "not a PocketBase"):
+            ops.validate_download(path)
+
+    def test_restore_preserves_database_permissions_and_new_files_use_them(self):
+        self.target.chmod(0o770)
+        (self.target / "data.db").chmod(0o660)
+        with mock.patch("builtins.input", return_value="RESTORE"):
+            ops.restore_backup(self.archive(), self.target, True)
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o770)
+        self.assertEqual(stat.S_IMODE((self.target / "data.db").stat().st_mode), 0o660)
+        self.assertEqual(stat.S_IMODE((self.target / "storage").stat().st_mode), 0o770)
+        self.assertEqual(stat.S_IMODE((self.target / "storage/photo.txt").stat().st_mode), 0o660)
+
+    def test_environment_proxy_is_not_used_for_superuser_auth(self):
+        env = {"POCKETBASE_ADMIN_EMAIL": "fixture@example.invalid",
+               "POCKETBASE_ADMIN_PASSWORD": "fake secret",
+               "HTTP_PROXY": "http://example.invalid:3128"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            ops, "request", side_effect=urllib.error.HTTPError(None, 401, "Denied", {}, None)
+        ) as requests:
+            with self.assertRaises(urllib.error.HTTPError):
+                ops.create_backup(self.output)
+        opener = requests.call_args.args[0]
+        self.assertFalse(any(isinstance(handler, urllib.request.ProxyHandler)
+                             and handler.proxies for handler in opener.handlers))
 
     def test_remote_plain_http_is_rejected(self):
         with mock.patch.dict(os.environ, {"POCKETBASE_URL": "http://example.invalid"}, clear=True):
