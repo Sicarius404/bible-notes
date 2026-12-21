@@ -54,3 +54,16 @@ pnpm build
 ```
 
 Copy `.env.example` to the appropriate local environment file before starting the apps.
+
+## Branch and release workflow
+
+Start feature and fix branches from `dev` and open pull requests back into `dev`. Release through a pull request from `dev` into `master` after lint, type checks, web tests, and the production build pass.
+
+```bash
+pnpm lint
+pnpm type-check
+pnpm --filter @bible-notes/web test
+pnpm build:web
+```
+
+For BIB-1, also verify the offline flows in the installed PWA on iOS and Android before release.
