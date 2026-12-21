@@ -30,3 +30,24 @@ export function searchBibleNoteLibrary(notes: BibleNote[], filters: BibleNoteSea
     page,
   }
 }
+
+// A reconnect can start a full download and flush the save queue together.
+// A record absent from the response is only a deletion if it hasn't changed
+// locally since that download started.
+export function mergeLibraryDownload<T extends { id: string; updated_at: string }>(
+  before: T[] | null, current: T[] | null, notes: T[],
+) {
+  const remaining = new Map(current?.map((note) => [note.id, note]))
+  const merged = notes.map((note) => {
+    const local = remaining.get(note.id)
+    remaining.delete(note.id)
+    return local && local.updated_at > note.updated_at ? local : note
+  })
+  if (remaining.size) {
+    for (const note of before ?? []) {
+      if (remaining.get(note.id)?.updated_at === note.updated_at) remaining.delete(note.id)
+    }
+    for (const note of remaining.values()) merged.push(note)
+  }
+  return merged
+}

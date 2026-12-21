@@ -30,7 +30,7 @@ export default function CollectionDetail({ collection, id, label }: { collection
 function NoteDetail({ collection, id, label }: { collection: NoteCollection; id: string; label: string }) {
   const [editing, setEditing] = useState<boolean>()
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const { note, work, workKey, loading, canUseServer } = useCollectionRecord(collection, id)
+  const { note, work, workKey, loading, canUseServer, retry } = useCollectionRecord(collection, id)
   const { change } = useOfflineCollection(collection)
   const client = useQueryClient()
   const { path, label: library } = noteCollections[collection]
@@ -67,7 +67,10 @@ function NoteDetail({ collection, id, label }: { collection: NoteCollection; id:
     {isEditing ? <CollectionEditor collection={collection} id={workKey} note={note} close={() => setEditing(false)} /> : <>
       <CollectionWorkStatus collection={collection} id={workKey} />
       {note && !work?.deleted ? <Card><CardContent className="p-4 sm:p-6"><HtmlContent html={note.content} linkifyVerses /></CardContent></Card>
-        : <p className="text-sm text-muted-foreground">This note is unavailable.</p>}
+        : <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">This note is unavailable.</p>
+          {canUseServer && !work?.deleted && <Button variant="outline" onClick={() => void retry()}>Retry</Button>}
+        </div>}
     </>}
     <DeleteDialog isOpen={confirmDelete} title={`Delete ${label}`} description="This action cannot be undone."
       onConfirm={() => remove.mutate()} onCancel={() => setConfirmDelete(false)} isLoading={remove.isPending}

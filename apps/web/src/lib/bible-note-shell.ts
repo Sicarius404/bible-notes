@@ -10,26 +10,41 @@ export async function prepareNoteShells(paths: string[]) {
   await navigator.serviceWorker.ready
   const cache = await caches.open(BIBLE_NOTE_SHELL_CACHE)
 
-  // These pages render account-independent HTML. Note data goes straight to PocketBase.
-  const prepared = await Promise.all(paths.map(async (path) => {
-    try {
-      const response = await fetch(path, { redirect: 'error', cache: 'no-store' })
-      if (response.ok && !response.redirected && response.headers.get('content-type')?.startsWith('text/html')) {
-        await cache.put(path, response)
-      }
-    } catch {
-      // The shell from an earlier online session can still be used.
+  const checks = new Map<string, Promise<boolean>>()
+  function available(asset: string) {
+    // Workbox stores precached assets under URLs with a revision query parameter.
+    let check = checks.get(asset)
+    if (!check) {
+      check = caches.match(asset, { ignoreSearch: true, ignoreVary: true }).then(Boolean)
+      checks.set(asset, check)
     }
+    return check
+  }
+
+  async function ready(path: string) {
     const shell = await cache.match(path, { ignoreVary: true })
     if (!shell) return false
     const document = new DOMParser().parseFromString(await shell.text(), 'text/html')
     const assets = Array.from(document.querySelectorAll('script[src^="/_next/static/"], link[href^="/_next/static/"]'),
       (element) => element.getAttribute('src') ?? element.getAttribute('href') ?? '',
     )
-    // Workbox stores precached assets under URLs with a revision query parameter.
-    return assets.length > 0 && (await Promise.all(assets.map((asset) =>
-      caches.match(asset, { ignoreSearch: true, ignoreVary: true }),
-    ))).every(Boolean)
+    return assets.length > 0 && (await Promise.all(assets.map(available))).every(Boolean)
+  }
+
+  // Reuse complete shells on launch instead of competing with the user's
+  // navigation and queued saves for network connections.
+  const prepared = await Promise.all(paths.map(async (path) => {
+    if (await ready(path)) return true
+    try {
+      const response = await fetch(path, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout?.(15_000) })
+      if (response.ok && !response.redirected && response.headers.get('content-type')?.startsWith('text/html')) {
+        await cache.put(path, response)
+        return ready(path)
+      }
+    } catch {
+      // Retry when the connection or service worker changes.
+    }
+    return false
   }))
   return prepared.every(Boolean)
 }

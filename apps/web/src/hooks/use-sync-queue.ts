@@ -1,0 +1,17 @@
+'use client'
+
+import { useEffect } from 'react'
+import { useAuth } from '@/components/providers/pocketbase-provider'
+import { scheduleSync } from '@/lib/sync-scheduler'
+import { useOnline } from './use-bible-note-library'
+
+export function useSyncQueue(account: string, queue: string, pending: string | undefined,
+  run: () => Promise<void>, interval = 10_000) {
+  const { isAuthenticated } = useAuth()
+  const online = useOnline()
+  useEffect(() => {
+    if (account && online && isAuthenticated && pending) {
+      return scheduleSync(window, JSON.stringify([account, queue]), interval, run)
+    }
+  }, [account, queue, pending, run, interval, online, isAuthenticated])
+}

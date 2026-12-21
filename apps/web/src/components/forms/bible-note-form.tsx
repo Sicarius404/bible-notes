@@ -31,7 +31,7 @@ type BibleNoteFormProps = {
   submit: (values: BibleNoteValues) => Promise<void | boolean>
   hasDraft: boolean
   queued: boolean
-  attempted: boolean
+  saveBlocked: boolean
   synced: boolean
   needsAttention: boolean
   storageError: boolean
@@ -45,7 +45,7 @@ type BibleNoteFormProps = {
 }
 
 export default function BibleNoteForm({
-  initialValues, saveDraft, submit, hasDraft, queued, attempted, synced,
+  initialValues, saveDraft, submit, hasDraft, queued, saveBlocked, synced,
   needsAttention, storageError, submitLabel, onClose, savedHref, draftControl, resolving, saveDraftImmediately,
   conflictActive,
 }: BibleNoteFormProps) {
@@ -259,7 +259,7 @@ export default function BibleNoteForm({
           ) : (
             <Button asChild variant="outline"><Link href="/bible-notes">Cancel</Link></Button>
           )}
-          <Button type="submit" disabled={isSubmitting || attempted || unchangedSubmission}>
+          <Button type="submit" disabled={isSubmitting || saveBlocked || unchangedSubmission}>
             {submitLabel}
           </Button>
         </div>

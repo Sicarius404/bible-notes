@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -91,13 +91,44 @@ export default function CollectionEditor({ collection, id, note, close, onCreate
   const conflictOpen = !!work?.conflict
   const base = recovered ? recovered.base : note ?? null
   const values = recovered?.values ?? (note ? collectionValues(collection, note) : emptyValues(collection))
+  const pending = useRef<(() => void) | undefined>(undefined)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const discardPending = useCallback(() => {
+    clearTimeout(timer.current)
+    pending.current = undefined
+  }, [])
+  const flush = useCallback(() => {
+    const write = pending.current
+    discardPending()
+    write?.()
+  }, [discardPending])
+  useEffect(() => {
+    const hide = () => { if (document.hidden) flush() }
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('online', flush)
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('online', flush)
+      document.removeEventListener('visibilitychange', hide)
+      flush()
+    }
+  }, [flush])
   if (isPending) return <p>Loading saved work…</p>
   if (isError) return <p role="alert">Couldn’t open saved work on this device.</p>
 
   const persistDraft = (next: CollectionValues, editorBase: CollectionNote | null) => {
-    void persist(next, editorBase, 'draft').catch(() => setError('Couldn’t store this draft on the device.'))
+    discardPending()
+    const snapshot = { ...next }
+    pending.current = () => {
+      void persist(snapshot, editorBase, 'draft').catch(() => setError('Couldn’t store this draft on the device.'))
+    }
+    // An acknowledgement can remount the editor with a new base at any time.
+    if (queued && navigator.onLine) flush()
+    else timer.current = setTimeout(flush, 350)
   }
   const save = async (next: CollectionValues, editorBase: CollectionNote | null) => {
+    discardPending()
     setSaving(true)
     setError('')
     try {
@@ -110,6 +141,7 @@ export default function CollectionEditor({ collection, id, note, close, onCreate
     }
   }
   const cancel = () => {
+    discardPending()
     void clear().then(() => close?.(), () => setError('Couldn’t discard this draft.'))
   }
   const formKey = work?.saved?.updated_at ?? 'initial'
@@ -143,8 +175,6 @@ function OfflineSermonEditor({ initial, base, draft, save, cancel, saving, error
   FieldsProps<SermonFormData> & { existing: boolean }) {
   const [editorBase] = useState(base)
   const form = useForm<SermonFormData>({ resolver: zodResolver(sermonSchema), defaultValues: initial })
-  // A subscription persists each change as it happens, including changes made
-  // directly before the installed app is closed.
   useEffect(() => {
     return form.subscribe({
       formState: { values: true },

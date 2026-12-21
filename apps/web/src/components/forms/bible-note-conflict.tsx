@@ -4,7 +4,10 @@ import type { BibleNote } from '@bible-notes/shared'
 import HtmlContent from '@/components/content/html-content'
 import NoteConflict from './note-conflict'
 import type { BibleNoteValues } from '@/lib/offline-bible-note-sync'
-import type { BibleNoteConflictChoice } from '@/lib/bible-note-conflict'
+import type { BibleNoteConflictChoice, CompetingBibleNoteSaveChoice } from '@/lib/bible-note-conflict'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useId } from 'react'
 
 type NoteVersion = Pick<BibleNote, 'title' | 'date' | 'content' | 'verse_refs'>
 
@@ -39,4 +42,41 @@ export default function BibleNoteConflict({
     resolving={resolving}
     choose={choose}
   />
+}
+
+export function CompetingBibleNoteSaves({
+  existing, incoming, resolving, choose,
+}: {
+  existing: NoteVersion
+  incoming: BibleNoteValues
+  resolving: boolean
+  choose: (choice: CompetingBibleNoteSaveChoice['kind']) => void
+}) {
+  const title = useId()
+  return (
+    <section aria-labelledby={title}>
+      <Card className="border-primary/40">
+        <CardHeader>
+          <CardTitle id={title}>Choose which saved version to keep</CardTitle>
+          <p role="status" className="text-sm text-muted-foreground">Needs attention</p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Version heading="Current saved version" note={existing} />
+            <Version heading="Replacement follow-up save" note={incoming} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={resolving}
+              onClick={() => choose('keep-existing')}>
+              Keep current save
+            </Button>
+            <Button type="button" variant="outline" disabled={resolving}
+              onClick={() => choose('keep-incoming')}>
+              Keep follow-up save
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </section>
+  )
 }
