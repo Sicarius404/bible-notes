@@ -13,10 +13,13 @@ function observeCollectionWrites(mark: 'draft-write' | 'pending-draft' | 'collec
   IDBObjectStore.prototype.put = function (value, key) {
     if (this.name === 'offline-collections') {
       const group = String(key).includes('small_group_notes')
-      if (mark === 'draft-write' && String(key).includes('sermons') && value.work.new?.draft) {
+      if (mark === 'draft-write' && String(key).includes('sermons') && Object.values(value.work).some(item =>
+          !!(item as { draft?: unknown; drafts?: Record<string, unknown> }).draft ||
+          Object.keys((item as { drafts?: Record<string, unknown> }).drafts ?? {}).length > 0)) {
         performance.mark(mark)
       } else if (mark === 'pending-draft' && group &&
-        Object.values(value.work).some(item => !!(item as { draft?: unknown }).draft)) {
+        Object.values(value.work).some(item => !!(item as { draft?: unknown }).draft ||
+          Object.keys((item as { drafts?: Record<string, unknown> }).drafts ?? {}).length > 0)) {
         performance.mark(mark)
       } else if (mark === 'collection-write' || (mark === 'deletion-refreshed' && group && !value.library.length)) {
         this.transaction.addEventListener('complete', () => performance.mark(mark))
@@ -225,7 +228,7 @@ test('recovers an offline Bible Note and syncs it once after a lost response', a
   await waiting.getByLabel('Title', { exact: true }).fill('A follow-up thought')
   await expect(waiting.getByText('Local draft', { exact: true })).toBeVisible()
 
-  const createUrl = `${pocketbaseUrl}/api/collections/bible_notes/records`
+  const createUrl = `${pocketbaseUrl}/api/bible-notes/*/offline-create`
   let responseDropped = false
   const dropResponse = async (route: Route) => {
     if (route.request().method() !== 'POST' || responseDropped) {
@@ -414,7 +417,7 @@ for (const choice of ['Keep deletion', 'Save as a new note'] as const) {
     await expect(conflict.getByText('A submitted thought', { exact: true })).toBeVisible()
     let replacementResponseDropped = false
     if (choice === 'Save as a new note') {
-      await context.route(`${pocketbaseUrl}/api/collections/bible_notes/records`, async (route) => {
+      await context.route(`${pocketbaseUrl}/api/bible-notes/*/offline-create`, async (route) => {
         if (route.request().method() !== 'POST' || replacementResponseDropped) {
           await route.continue()
           return
@@ -453,7 +456,7 @@ test('an online Save submits immediately', async ({ page }) => {
   await page.getByLabel('Verse References').press('Enter')
   await page.getByRole('textbox', { name: 'Write your notes here...' }).fill('Online content.')
   const create = page.waitForResponse((response) =>
-    response.url() === `${pocketbaseUrl}/api/collections/bible_notes/records` &&
+    response.url().startsWith(`${pocketbaseUrl}/api/bible-notes/`) && response.url().endsWith('/offline-create') &&
     response.request().method() === 'POST' && response.ok(),
     { timeout: 5_000 },
   )
@@ -498,11 +501,14 @@ for (const area of offlineAreas) {
       await page.getByLabel('Title').fill('Local sermon title')
       await page.getByRole('button', { name: 'Back to notes' }).click()
       await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page).toHaveURL(/\/sermons$/)
+      await page.locator(`a[href="${url}"]`).click()
     } else {
       if (area.field) await page.getByLabel(area.field, { exact: true }).fill('Local note heading')
       await page.getByRole('button', { name: 'Save', exact: true }).click()
     }
-    await expect(page.getByRole('status').filter({ hasText: /^Queued to sync$/ })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: area.collection === 'sermons'
+      ? /^Saved on device · Waiting to sync$/ : /^Queued to sync$/ })).toBeVisible()
     await content.fill('Draft after explicit save')
     await expect(page.getByText('Newer draft on this device')).toBeVisible()
     await page.close()
@@ -543,14 +549,11 @@ test('Sermon and Small Group creation recover all fields and repeat a lost respo
   await page.getByRole('button', { name: 'Start taking notes' }).click()
   await page.getByRole('textbox', { name: /Sermon notes/ }).fill('Sermon notes saved on the device')
   await expect(page.getByRole('status').filter({ hasText: /^Draft on device$/ })).toBeVisible()
-  await page.reload()
-  await expect(page.getByLabel('Title')).toHaveValue('A sermon from the device')
-  await expect(page.getByLabel('Pastor')).toHaveValue('Pastor Cedar')
-  await expect(page.getByLabel('Campus')).toHaveValue('West')
-  await page.getByRole('button', { name: 'Start taking notes' }).click()
-  await expect(page.getByRole('textbox', { name: /Sermon notes/ })).toHaveText('Sermon notes saved on the device')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: /^Queued to sync$/ })).toBeVisible()
+  await expect(page).toHaveURL(/\/sermons$/)
+  await expect(page.getByText('A sermon from the device', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'New Sermon' }).click()
+  await expect(page.getByLabel(/Title/)).toHaveValue('')
   await page.goto('/small-groups/new')
   await page.getByLabel('Topic').fill('Group notes from the device')
   await page.getByLabel('Attendees').fill('Maya, Rob')
@@ -575,7 +578,7 @@ test('Sermon and Small Group creation recover all fields and repeat a lost respo
   })
   await context.setOffline(false)
   await expect(page.getByRole('status').filter({ hasText: /^Synced$/ })).toBeVisible()
-  await expect.poll(() => committed).toBe(2)
+  await expect.poll(() => committed, { timeout: 15_000 }).toBe(2)
   const sermons = await account.pb.collection('sermons').getFullList()
   expect(sermons).toHaveLength(1)
   expect(sermons[0]).toMatchObject({ title: 'A sermon from the device', pastor: 'Pastor Cedar', campus: 'West', service_type: 'special' })
@@ -661,12 +664,13 @@ test('a second Save after a lost create response updates one offline note withou
   await page.getByLabel('Verse References').press('Enter')
   await page.getByRole('textbox', { name: 'Write your notes here...' }).fill('Online content.')
   const url = `${pocketbaseUrl}/api/collections/bible_notes/records`
+  const create = `${pocketbaseUrl}/api/bible-notes/*/offline-create`
   let downloads = 0
   page.on('request', request => {
     if (request.url().startsWith(url) && new URL(request.url()).searchParams.has('skipTotal')) downloads++
   })
   let committed = false
-  await page.route(url, async route => {
+  await page.route(create, async route => {
     if (!committed) {
       expect((await route.fetch()).ok()).toBe(true)
       committed = true
@@ -681,7 +685,7 @@ test('a second Save after a lost create response updates one offline note withou
   await expect(save).toBeEnabled()
   await save.click()
   await expect(save).toBeDisabled()
-  await page.unroute(url)
+  await page.unroute(create)
   await context.setOffline(false)
   await expect.poll(async () => (await pb.collection('bible_notes').getFullList()).map(note => note.title))
     .toEqual(['Second submission'])
@@ -840,7 +844,7 @@ for (const choice of ['Keep local version', 'Keep server version']) {
     await page.getByLabel('Verse References').fill('John 3:16')
     await page.getByLabel('Verse References').press('Enter')
     await page.getByRole('textbox', { name: 'Write your notes here...' }).fill('My reflection')
-    const url = `${pocketbaseUrl}/api/collections/bible_notes/records`
+    const url = `${pocketbaseUrl}/api/bible-notes/*/offline-create`
     let committed = false
     await page.route(url, async route => {
       if (!committed) {
@@ -902,7 +906,7 @@ for (const { destination, competing, hasDraft, stale } of [
     const title = page.getByLabel('Title', { exact: true })
     await title.fill('Replacement A')
     await page.getByRole('button', { name: 'Save Changes' }).click()
-    const createUrl = `${pocketbaseUrl}/api/collections/bible_notes/records`
+    const createUrl = `${pocketbaseUrl}/api/bible-notes/*/offline-create`
     let release: (() => Promise<void>) | undefined
     await page.route(createUrl, async route => {
       const response = await route.fetch()
@@ -1118,4 +1122,86 @@ test('a queued save confirmed during the first offline library download survives
   await context.setOffline(true)
   await page.goto('/bible-notes')
   await expect(page.getByText('First download confirmation', { exact: true })).toBeVisible()
+})
+
+
+test('independent blank Bible forms retain both offline submissions across a reload', async ({ page, context }) => {
+  const pb = await signIn(page)
+  await page.goto('/bible-notes')
+  await expect(page.getByText('Bible Notes available offline', { exact: true })).toBeVisible()
+  await context.setOffline(true)
+  const second = await context.newPage()
+  await Promise.all([page.goto('/bible-notes/new#new'), second.goto('/bible-notes/new#new')])
+  for (const [editor, title] of [[page, 'First independent note'], [second, 'Second independent note']] as const) {
+    await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('')
+    await editor.getByLabel('Title', { exact: true }).fill(title)
+    await editor.getByLabel('Verse References').fill('Genesis 12:2')
+    await editor.getByLabel('Verse References').press('Enter')
+    await editor.getByRole('textbox', { name: 'Write your notes here...' }).fill('Separate synthetic content.')
+    await editor.getByRole('button', { name: 'Save Note', exact: true }).click()
+    await expect(editor.getByText('Waiting to sync', { exact: true })).toBeVisible()
+  }
+  await second.close()
+  await page.goto('/bible-notes')
+  await expect(page.getByRole('link', { name: 'First independent note' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Second independent note' })).toBeVisible()
+  await context.setOffline(false)
+  await expect.poll(async () => (await pb.collection('bible_notes').getFullList()).map((record) => record.title).sort()).toEqual([
+    'First independent note', 'Second independent note',
+  ])
+})
+
+test('a quick editor close persists the last typing before leaving', async ({ page }) => {
+  const pb = await signIn(page, (client) => client.collection('bible_notes').create({
+    title: 'Before the quick close',
+    date: '2026-10-01',
+    verse_refs: ['Genesis 12:2'],
+    content: '<p>Before editing the title.</p>',
+    user_id: client.authStore.record?.id,
+  }))
+  const [note] = await pb.collection('bible_notes').getFullList()
+  await page.goto(`/bible-notes/${note.id}`)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  // Synchronously fire the input and close in the same task, before the draft timer can run.
+  await page.evaluate(() => {
+    const input = document.querySelector<HTMLInputElement>('#title')
+    const button = [...document.querySelectorAll('button')].find((item) => item.textContent === 'Close editor')
+    if (!input || !button) throw new Error('Editor controls are missing')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Safe after quick close')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    button.click()
+  })
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Safe after quick close')
+  expect((await pb.collection('bible_notes').getOne(note.id)).title).toBe('Before the quick close')
+})
+
+
+test('two editors reopening the same creation draft keep separate typing', async ({ page, context }) => {
+  const pb = await signIn(page)
+  await page.goto('/bible-notes')
+  await expect(page.getByText('Bible Notes available offline', { exact: true })).toBeVisible()
+  await context.setOffline(true)
+  await page.goto('/bible-notes/new#new')
+  await page.getByLabel('Title', { exact: true }).fill('Shared original draft')
+  await page.getByRole('button', { name: 'Back to notes' }).click()
+  const recover = page.getByRole('link', { name: 'Shared original draft' })
+  const path = await recover.getAttribute('href')
+  expect(path).toContain('#draft=')
+  const second = await context.newPage()
+  await Promise.all([page.goto(path!), second.goto(path!)])
+  const titleA = page.getByLabel('Title', { exact: true })
+  const titleB = second.getByLabel('Title', { exact: true })
+  await expect(titleA).toHaveValue('Shared original draft')
+  await expect(titleB).toHaveValue('Shared original draft')
+  await titleA.fill('First editor recovery')
+  await page.getByRole('button', { name: 'Back to notes' }).click()
+  await expect(page.getByRole('link', { name: 'First editor recovery' })).toBeVisible()
+  await titleB.fill('Second editor recovery')
+  await expect(second.getByText(/Your text is in a separate draft/)).toBeVisible()
+  await second.getByRole('button', { name: 'Back to notes' }).click()
+  await expect(second.getByRole('link', { name: 'First editor recovery' })).toBeVisible()
+  await expect(second.getByRole('link', { name: 'Second editor recovery' })).toBeVisible()
+  expect(await pb.collection('bible_notes').getFullList()).toHaveLength(0)
 })

@@ -4,6 +4,19 @@ export function prepareBibleNoteShell() {
   return prepareNoteShells(['/', '/bible-notes', '/bible-notes/new', '/bible-notes/offline'])
 }
 
+export async function offlineShellIsReady(path: string, lookup?: (url: string) => Promise<boolean>) {
+  if (!('caches' in window)) return false
+  const cache = await caches.open(BIBLE_NOTE_SHELL_CACHE)
+  const shell = await cache.match(path, { ignoreVary: true })
+  if (!shell) return false
+  const document = new DOMParser().parseFromString(await shell.text(), 'text/html')
+  const assets = Array.from(document.querySelectorAll('script[src^="/_next/static/"], link[href^="/_next/static/"]'),
+    (element) => element.getAttribute('src') ?? element.getAttribute('href') ?? '',
+  )
+  const check = lookup ?? ((asset: string) => caches.match(asset, { ignoreSearch: true, ignoreVary: true }).then(Boolean))
+  return assets.length > 0 && (await Promise.all(assets.map(check))).every(Boolean)
+}
+
 export async function prepareNoteShells(paths: string[]) {
   if (process.env.NODE_ENV !== 'production' || !('serviceWorker' in navigator) || !('caches' in window)) return false
 
@@ -21,15 +34,7 @@ export async function prepareNoteShells(paths: string[]) {
     return check
   }
 
-  async function ready(path: string) {
-    const shell = await cache.match(path, { ignoreVary: true })
-    if (!shell) return false
-    const document = new DOMParser().parseFromString(await shell.text(), 'text/html')
-    const assets = Array.from(document.querySelectorAll('script[src^="/_next/static/"], link[href^="/_next/static/"]'),
-      (element) => element.getAttribute('src') ?? element.getAttribute('href') ?? '',
-    )
-    return assets.length > 0 && (await Promise.all(assets.map(available))).every(Boolean)
-  }
+  const ready = (path: string) => offlineShellIsReady(path, available)
 
   // Reuse complete shells on launch instead of competing with the user's
   // navigation and queued saves for network connections.

@@ -11,6 +11,7 @@ import RichTextEditor from '@/components/content/rich-text-editor'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { sameBibleNoteValues } from '@/lib/bible-note-conflict'
 import type { BibleNoteValues } from '@/lib/offline-bible-note-sync'
 import { X, Plus } from 'lucide-react'
 import Link from 'next/link'
@@ -27,8 +28,8 @@ export type BibleNoteDraftControl = { flushDraft: () => Promise<boolean> }
 
 type BibleNoteFormProps = {
   initialValues: BibleNoteValues
-  saveDraft: (values: BibleNoteValues) => Promise<void | boolean>
-  submit: (values: BibleNoteValues) => Promise<void | boolean>
+  saveDraft: (values: BibleNoteValues, baseline?: BibleNoteValues) => Promise<void | boolean>
+  submit: (values: BibleNoteValues, baseline?: BibleNoteValues) => Promise<void | boolean>
   hasDraft: boolean
   queued: boolean
   saveBlocked: boolean
@@ -38,6 +39,7 @@ type BibleNoteFormProps = {
   submitLabel: string
   onClose?: () => void
   savedHref?: string
+  navigate?: (path: string) => void | Promise<void>
   draftControl?: Ref<BibleNoteDraftControl>
   resolving?: boolean
   saveDraftImmediately?: boolean
@@ -47,11 +49,14 @@ type BibleNoteFormProps = {
 export default function BibleNoteForm({
   initialValues, saveDraft, submit, hasDraft, queued, saveBlocked, synced,
   needsAttention, storageError, submitLabel, onClose, savedHref, draftControl, resolving, saveDraftImmediately,
-  conflictActive,
+  conflictActive, navigate,
 }: BibleNoteFormProps) {
+  const originalValues = useRef(initialValues)
   const autosave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const lastSubmitted = useRef<BibleNoteValues | undefined>(undefined)
   const pendingDraft = useRef<BibleNoteValues | undefined>(undefined)
   const writingDraft = useRef<Promise<void | boolean> | undefined>(undefined)
+  const lastDraftFlush = useRef<(() => Promise<boolean>) | undefined>(undefined)
 
   const {
     register,
@@ -75,12 +80,16 @@ export default function BibleNoteForm({
   const flushDraft = useCallback(async () => {
     clearTimeout(autosave.current)
     const values = pendingDraft.current
-    if (!values) return (await writingDraft.current) !== false
+    if (!values) return (await writingDraft.current?.catch(() => false)) !== false
 
     pendingDraft.current = undefined
-    const write = saveDraft(values)
+    if (lastSubmitted.current && sameBibleNoteValues(lastSubmitted.current, values)) {
+      return (await writingDraft.current?.catch(() => false)) !== false
+    }
+    const baseline = originalValues.current
+    const write = Promise.resolve(writingDraft.current).catch(() => false).then(() => saveDraft(values, baseline))
     writingDraft.current = write
-    const saved = (await write) !== false
+    const saved = (await write.catch(() => false)) !== false
     if (!saved && writingDraft.current === write && !pendingDraft.current) pendingDraft.current = values
     return saved
   }, [saveDraft])
@@ -95,6 +104,7 @@ export default function BibleNoteForm({
       formState: { values: true },
       callback: ({ values, name }) => {
         if (!name) return
+        if (lastSubmitted.current && sameBibleNoteValues(lastSubmitted.current, values) && !pendingDraft.current) return
         clearTimeout(autosave.current)
         pendingDraft.current = values
         // A replacement may finish and close this editor at any time.
@@ -108,11 +118,49 @@ export default function BibleNoteForm({
     }
   }, [flushDraft, saveDraftImmediately, subscribe])
 
+  useEffect(() => { lastDraftFlush.current = flushDraft }, [flushDraft])
+  useEffect(() => {
+    const save = () => { void lastDraftFlush.current?.() }
+    const onVisibility = () => { if (document.visibilityState === 'hidden') save() }
+    window.addEventListener('pagehide', save)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pagehide', save)
+      document.removeEventListener('visibilitychange', onVisibility)
+      save()
+    }
+  }, [])
+
   const onSubmit = async (data: FormData) => {
     clearTimeout(autosave.current)
+    const submittedDraft = pendingDraft.current
+    lastSubmitted.current = data
     pendingDraft.current = undefined
-    writingDraft.current = undefined
-    if ((await submit(data)) !== false) reset(data, { keepValues: true })
+    const previous = writingDraft.current
+    // Serialize submission against both older writes and any same-tick
+    // draft notification that arrives while the save awaits IndexedDB.
+    const submitted = Promise.resolve(previous).catch(() => false)
+      .then(() => submit(data, originalValues.current)).catch(() => false)
+    writingDraft.current = submitted
+    if ((await submitted) !== false) {
+      if (!pendingDraft.current && writingDraft.current === submitted) reset(data, { keepValues: true })
+    } else {
+      lastSubmitted.current = undefined
+      if (!pendingDraft.current) {
+        pendingDraft.current = submittedDraft ?? data
+        void flushDraft()
+      }
+    }
+  }
+
+  const close = async () => {
+    if (await flushDraft()) onClose?.()
+  }
+
+  const follow = (event: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (!navigate || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    void navigate(path)
   }
 
   const handleAddVerse = () => {
@@ -254,13 +302,13 @@ export default function BibleNoteForm({
         <div className="min-w-0 space-y-1 text-sm text-muted-foreground">
           <p role="status">{conflictActive ? '' : status}</p>
           {(queued || synced) && hasDraft && <p>Local draft</p>}
-          {savedHref && <Link href={savedHref} className="text-primary underline">View saved note</Link>}
+          {savedHref && <Link href={savedHref} onClick={(event) => follow(event, savedHref)} className="text-primary underline">View saved note</Link>}
         </div>
         <div className="ml-auto flex flex-wrap justify-end gap-2">
           {onClose ? (
-            <Button type="button" variant="outline" onClick={onClose}>Close editor</Button>
+            <Button type="button" variant="outline" onClick={() => { void close() }}>Close editor</Button>
           ) : (
-            <Button asChild variant="outline"><Link href="/bible-notes">Cancel</Link></Button>
+            <Button asChild variant="outline"><Link href="/bible-notes" onClick={(event) => follow(event, '/bible-notes')}>Cancel</Link></Button>
           )}
           <Button type="submit" disabled={isSubmitting || saveBlocked || unchangedSubmission}>
             {submitLabel}

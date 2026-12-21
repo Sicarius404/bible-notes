@@ -26,7 +26,9 @@ import DeleteDialog from '@/components/delete-dialog'
 import type { FilterConfig } from '@/components/navigation/filter-sheet'
 import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
 import { searchBibleNoteLibrary } from '@/lib/offline-bible-note-library'
-import { useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
+import { forgetDeletedBibleNote, useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
+import { useBibleNoteSync } from '@/components/providers/bible-note-sync-provider'
+import { withRequestTimeout } from '@/lib/request-timeout'
 import { useAuth } from '@/components/providers/pocketbase-provider'
 
 const filterConfig: FilterConfig[] = [
@@ -51,6 +53,8 @@ export default function BibleNotesPage() {
   const canUseServer = online && isAuthenticated
   const library = useBibleNoteLibrary()
   const { data: edits } = useBibleNoteEdits()
+  const creations = useBibleNoteSync()?.creations
+  const pendingCreates = Object.entries(creations ?? {}).filter(([, entry]) => entry.draft || entry.queued || entry.conflictId)
   const filters = { page, per_page: 10, verse_ref: debouncedVerseRef, date_from: dateFrom, date_to: dateTo, search: debouncedSearch }
 
   const toggleExpand = useCallback((id: string) => {
@@ -59,14 +63,16 @@ export default function BibleNotesPage() {
 
   const remote = useQuery({
     queryKey: ['bible-notes', account, filters],
-    queryFn: () => listBibleNotes(filters),
+    queryFn: ({ signal }) => withRequestTimeout(signal, 10_000, (requestSignal) =>
+      listBibleNotes(filters, { signal: requestSignal, requestKey: null })),
+    retry: false,
     enabled: !!account && canUseServer,
   })
   const local = library.notes && searchBibleNoteLibrary(library.notes, filters)
   const data = (canUseServer ? remote.data ?? local : local) ?? undefined
   const listed = new Set(data?.items.map((note) => note.id))
   const localWork = Object.entries(edits ?? {}).filter(([id, edit]) =>
-    !!(edit.draft || edit.queued || edit.competingSave) && (edit.conflict?.server === null || edit.originalDeleted || !listed.has(id)),
+    !!(edit.draft || edit.queued || edit.competingSave || Object.keys(edit.otherDrafts ?? {}).length) && (edit.conflict?.server === null || edit.originalDeleted || !listed.has(id)),
   )
   const isLoading = !data && (library.loading || (canUseServer && remote.isLoading))
 
@@ -74,10 +80,9 @@ export default function BibleNotesPage() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteBibleNote(id),
-    onSuccess: () => {
+    onSuccess: async (_, id) => {
+      await forgetDeletedBibleNote(queryClient, account, id)
       setDeleteId(null)
-      queryClient.invalidateQueries({ queryKey: ['bible-notes'] })
-      void queryClient.invalidateQueries({ queryKey: ['bible-note-download', account] })
     },
   })
 
@@ -121,7 +126,7 @@ export default function BibleNotesPage() {
             />
           </div>
           <Button asChild>
-            <Link href="/bible-notes/new">
+            <Link href="/bible-notes/new#new">
               <Plus className="h-4 w-4 mr-2" />
               New Note
             </Link>
@@ -132,6 +137,24 @@ export default function BibleNotesPage() {
       <p role="status" className="text-sm text-muted-foreground">
         {library.status}
       </p>
+      {pendingCreates.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="font-semibold">New notes on this device</h3>
+          <ul className="space-y-2">
+            {pendingCreates.map(([key, entry]) => (
+              <li key={key}>
+                <Link href={entry.conflictId && !entry.draft ? `/bible-notes/${entry.conflictId}` : `/bible-notes/new#draft=${key}`}
+                  prefetch={false} className="text-primary underline">
+                  {entry.draft?.title || entry.next?.values.title || entry.queued?.values.title || 'Untitled draft'}
+                </Link>
+                <span className="ml-2 text-xs text-muted-foreground">
+                  {entry.needsAttention || entry.conflictId ? 'Needs attention' : entry.queued ? 'Waiting to sync' : 'Local draft'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {localWork.length > 0 && (
         <section className="space-y-2">
           <h3 className="font-semibold">Other local work</h3>
@@ -139,7 +162,7 @@ export default function BibleNotesPage() {
             {localWork.map(([id, edit]) => (
               <li key={id}>
                 <Link href={`/bible-notes/${id}`} prefetch={false} className="text-primary underline">
-                  {edit.draft?.title || edit.next?.values.title || edit.queued?.values.title || edit.base.title}
+                  {edit.draft?.title || edit.next?.values.title || edit.queued?.values.title || Object.values(edit.otherDrafts ?? {})[0]?.values.title || edit.base.title}
                 </Link>
               </li>
             ))}
@@ -157,7 +180,7 @@ export default function BibleNotesPage() {
                 <Input
                   placeholder="Search verse refs..."
                   value={verseRef}
-                  onChange={(e) => setVerseRef(e.target.value)}
+                  onChange={(e) => { setVerseRef(e.target.value); setPage(1) }}
                   className="pl-9"
                 />
               </div>
@@ -166,7 +189,7 @@ export default function BibleNotesPage() {
                   type="date"
                   placeholder="From date"
                   value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
+                  onChange={(e) => { setDateFrom(e.target.value); setPage(1) }}
                 />
               </div>
               <div>
@@ -174,7 +197,7 @@ export default function BibleNotesPage() {
                   type="date"
                   placeholder="To date"
                   value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
+                  onChange={(e) => { setDateTo(e.target.value); setPage(1) }}
                 />
               </div>
               <div className="relative">
@@ -182,7 +205,7 @@ export default function BibleNotesPage() {
                 <Input
                   placeholder="Search content..."
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => handleSearchChange(e.target.value)}
                   className="pl-9"
                 />
               </div>
@@ -204,17 +227,24 @@ export default function BibleNotesPage() {
             </Card>
           ))}
         </div>
-      ) : data?.items.length === 0 ? (
+      ) : !data || (canUseServer && remote.isError && !data.items.length && !library.isComplete) ? (
+        <div className="space-y-2">
+          <p role="status">{canUseServer ? 'Couldn’t load Bible Notes.' : 'No Bible Notes have been downloaded to this device.'}</p>
+          {canUseServer && <Button variant="outline" onClick={() => { void remote.refetch() }}>Retry</Button>}
+        </div>
+      ) : data.items.length === 0 ? (
         <Card className="border-dashed border-2 border-border/80 bg-gradient-to-b from-card/40 to-transparent shadow-sm backdrop-blur-sm">
           <CardContent className="p-12 text-center flex flex-col items-center justify-center">
             <div className="h-12 w-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-4 ring-8 ring-primary/5 animate-in zoom-in-75 duration-500">
               <BookOpen className="h-6 w-6" />
             </div>
-            <h3 className="font-semibold text-lg mb-1">No notes recorded yet</h3>
+            <h3 className="font-semibold text-lg mb-1">
+              {filters.search || filters.verse_ref || filters.date_from || filters.date_to ? 'No matching notes' : 'No notes recorded yet'}
+            </h3>
             <p className="text-muted-foreground text-sm max-w-sm mb-6">
               Start documenting your spiritual journey, study insights, and personal revelations.
             </p>
-            <Link href="/bible-notes/new">
+            <Link href="/bible-notes/new#new">
               <Button className="hover:scale-[1.02] active:scale-95 transition-all duration-200 shadow-md shadow-primary/20">
                 <Plus className="h-4 w-4 mr-2" />
                 Create your first note
@@ -226,6 +256,9 @@ export default function BibleNotesPage() {
         <div className="space-y-3">
           {data?.items.filter((note) => !edits?.[note.id]?.originalDeleted).map((note: BibleNote, index: number) => {
             const isExpanded = expandedId === note.id
+            const edit = edits?.[note.id]
+            const pending = edit?.competingSave || edit?.needsAttention ? 'Needs attention'
+              : edit?.queued ? 'Waiting to sync' : edit?.draft || Object.keys(edit?.otherDrafts ?? {}).length ? 'Local draft' : ''
             return (
               <div
                 key={note.id}
@@ -259,6 +292,7 @@ export default function BibleNotesPage() {
                           <span className="block font-semibold text-base truncate">
                             {note.title || 'Untitled Note'}
                           </span>
+                          {pending && <span className="block text-xs text-muted-foreground">{pending}</span>}
                           <span className="flex flex-wrap items-center gap-2 mt-1">
                             {note.verse_refs.map((ref) => (
                               <span key={ref} className={badgeVariants({ variant: 'secondary' })}>
@@ -302,7 +336,7 @@ export default function BibleNotesPage() {
       )}
 
       {/* Pagination */}
-      {data && data.totalPages > 1 && (
+      {data && (data.totalPages > 1 || page > 1) && (
         <div className="flex items-center justify-between">
           <p className="text-sm text-muted-foreground">
             Page {data.page} of {data.totalPages} ({data.totalItems} total)

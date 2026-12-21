@@ -25,8 +25,10 @@ routerAdd("POST", "/api/offline-notes/{collection}/{id}", (e) => {
             ? record.getString(name).slice(0, 10) === candidate[name].slice(0, 10)
             : record.getString(name) === candidate[name])
 
+    const { hasNoteCreationReceipt } = require(__hooks + '/note-creation-receipts.js')
     let saved
     let changed
+    let deleted = false
     $app.runInTransaction((txApp) => {
         const [existing] = txApp.findRecordsByFilter(collection, "id = {:id} && user_id = {:owner}",
             "", 1, 0, { id, owner: e.auth.id })
@@ -38,7 +40,10 @@ routerAdd("POST", "/api/offline-notes/{collection}/{id}", (e) => {
             changed = existing.publicExport()
             return
         }
-        if (!existing && base) return
+        if (!existing) {
+            deleted = hasNoteCreationReceipt(txApp, collection, e.auth.id, id)
+            if (deleted || base) return
+        }
         const note = existing || new Record(txApp.findCollectionByNameOrId(collection))
         if (!existing) {
             note.set("id", id)
@@ -51,7 +56,10 @@ routerAdd("POST", "/api/offline-notes/{collection}/{id}", (e) => {
     })
     if (saved) return e.json(200, saved)
     if (changed) return e.json(409, { code: "offline_note_changed", data: { note: changed } })
-    return e.json(404, { code: "offline_note_deleted" })
+    if (deleted) return e.json(404, { code: "offline_note_deleted" })
+    // A validated edit can predate the receipt migration. Let clients
+    // preserve it without claiming a deletion or exposing any other owner.
+    return e.json(404, { code: "offline_note_missing", message: "The original note is unavailable." })
 }, $apis.requireAuth("users"))
 
 onRecordCreateRequest((e) => {

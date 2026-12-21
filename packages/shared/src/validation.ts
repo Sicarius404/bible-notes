@@ -32,6 +32,16 @@ export const sermonSchema = z.object({
   content: z.string().min(1, 'Content is required'),
 })
 
+// Church capture should never block on details that are only known later.
+// The offline transport supplies placeholders where the PocketBase schema
+// still requires nonempty strings.
+export const sermonCaptureSchema = sermonSchema.extend({
+  title: z.string(),
+  pastor: z.string(),
+  campus: z.string(),
+  content: z.string(),
+})
+
 export const readingPlanSchema = z.object({
   name: z.string().min(1, 'Plan name is required'),
   total_days: z.coerce.number().min(1, 'Must be at least 1 day'),

@@ -4,6 +4,7 @@ import { useState, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { exportAllData, importData } from '@bible-notes/pocketbase-client'
 import type { ExportData, ImportResult } from '@bible-notes/pocketbase-client'
+import Link from '@/components/navigation/offline-link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -102,11 +103,15 @@ export default function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Offline library downloads</CardTitle>
+          <CardTitle>Offline copies</CardTitle>
+          <CardDescription>
+            Keep a copy of your notes on this device so you can read them without internet. For sermon save and sync status, open{' '}
+            <Link href="/sermons" className="font-medium text-foreground underline underline-offset-2">Sermons</Link>.
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <fieldset className="space-y-2">
-            <legend className="mb-2 text-sm font-medium">Download over</legend>
+            <legend className="mb-2 text-sm font-medium">Update copies over</legend>
             <label className="flex items-center gap-3">
               <input type="radio" name="library-download" checked={library.policy.preference === 'any'}
                 onChange={() => library.policy.setPreference('any')} />
@@ -122,22 +127,22 @@ export default function SettingsPage() {
           <ul className="space-y-1 text-sm text-muted-foreground">
             {additionalLibraries.map(([label, state]) => (
               <li key={label}>{label} {state.data?.library && collections.shellsReady ? 'available offline'
-                : collections.downloading ? 'downloading…' : 'offline library unavailable'}</li>
+                : collections.downloading ? 'updating copies…' : 'not yet available offline'}</li>
             ))}
           </ul>
           {library.policy.access === 'wait-for-wifi' && (
-            <p className="text-sm text-muted-foreground">Connect to Wi-Fi to download or refresh your library.</p>
+            <p className="text-sm text-muted-foreground">Connect to Wi-Fi to update the copies stored on this device.</p>
           )}
           {library.policy.access === 'manual' && (
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">
-                Your browser can’t tell whether you’re on Wi-Fi. Connect to Wi-Fi before downloading.
+                Your browser can’t tell whether you’re on Wi-Fi. Connect to Wi-Fi before downloading, then use the button below.
               </p>
               <Button type="button" disabled={!library.canDownloadNow || collections.downloading} onClick={() => {
                 void library.downloadNow()
                 void collections.downloadNow()
               }}>
-                {library.notes ? 'Refresh offline library' : 'Download now'}
+                {library.isComplete ? 'Refresh offline library' : 'Download now'}
               </Button>
             </div>
           )}

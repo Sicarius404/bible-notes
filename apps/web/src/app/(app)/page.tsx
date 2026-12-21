@@ -4,11 +4,13 @@ import { useQuery } from '@tanstack/react-query'
 import Link from '@/components/navigation/offline-link'
 import { format, parseISO } from 'date-fns'
 import { listBibleNotes } from '@bible-notes/pocketbase-client'
+import { useCollectionList } from '@/hooks/use-offline-collection'
 import { listSermons } from '@bible-notes/pocketbase-client'
 import { listRevelations } from '@bible-notes/pocketbase-client'
 import { listReadingPlans } from '@bible-notes/pocketbase-client'
 import { getContentPreview, SERVICE_TYPE_LABELS } from '@bible-notes/shared'
 import { BookOpen, Church, Lightbulb, CalendarCheck, Users, ArrowRight } from 'lucide-react'
+import CollectionRecovery from '@/components/forms/collection-recovery'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -37,15 +39,9 @@ export default function HomePage() {
     queryFn: () => listBibleNotes({ page: 1, per_page: 3 }),
   })
 
-  const {
-    data: recentSermons,
-    isLoading: isSermonsLoading,
-    isError: isSermonsError,
-    refetch: refetchSermons,
-  } = useQuery({
-    queryKey: ['sermons', { page: 1, per_page: 3 }],
-    queryFn: () => listSermons({ page: 1, per_page: 3 }),
-  })
+  const sermonFilters = { page: 1, per_page: 3 }
+  const { data: recentSermons, recovery: sermonRecovery, isLoading: isSermonsLoading, isError: isSermonsError, retry: refetchSermons } =
+    useCollectionList('sermons', sermonFilters, () => listSermons(sermonFilters))
 
   const {
     data: recentRevelations,
@@ -213,6 +209,7 @@ export default function HomePage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-2">
+            <CollectionRecovery collection="sermons" links={sermonRecovery} />
             {isSermonsError ? (
               <SectionError label="sermons" onRetry={() => refetchSermons()} />
             ) : isSermonsLoading ? (
@@ -230,10 +227,12 @@ export default function HomePage() {
               recentSermons?.items.map((sermon) => (
                 <Link key={sermon.id} href={`/sermons/${sermon.id}`} className="block">
                   <div className="p-2 rounded-md hover:bg-muted/50 transition-colors">
-                    <p className="text-sm font-medium">{sermon.title}</p>
+                    <p className="text-sm font-medium">{sermon.title || '?'}</p>
                     <p className="text-xs text-muted-foreground">
-                      {sermon.pastor} · {sermon.campus} · {SERVICE_TYPE_LABELS[sermon.service_type]}
+                      {[sermon.date && format(parseISO(sermon.date), 'MMM d, yyyy'), sermon.pastor === '?' ? '' : sermon.pastor,
+                        sermon.campus === '?' ? '' : sermon.campus, SERVICE_TYPE_LABELS[sermon.service_type]].filter(Boolean).join(' · ')}
                     </p>
+                    {(!sermon.title || sermon.title === '?') && <p className="truncate text-sm text-muted-foreground">{getContentPreview(sermon.content, 100)}</p>}
                   </div>
                 </Link>
               ))

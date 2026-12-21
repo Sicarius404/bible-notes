@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { BibleNote } from '@bible-notes/shared'
 import type { BibleNoteEdit } from './offline-bible-note-storage'
 // @ts-expect-error TS5097 - these tests are executed directly by Node.
-import { confirmBibleNoteEdit, mergeCreateConflict, mergeQueuedSave, recordBibleNoteCreateConflict, resolveBibleNoteConflict, resolveCompetingBibleNoteSave } from './bible-note-conflict.ts'
+import { bibleCreationSaveNeedsReview, bibleCreationSaveState, bibleCreationWriteKey, confirmBibleNoteEdit, mergeCreateConflict, mergeQueuedSave, preserveBibleEditorDraft, recordBibleNoteCreateConflict, resolveBibleNoteConflict, resolveCompetingBibleNoteSave } from './bible-note-conflict.ts'
 
 const original: BibleNote = {
   id: 'abc123def456ghi',
@@ -354,4 +354,72 @@ test('a changed create preserves the destination submission and draft before ser
   assert.equal(choice?.conflict?.server, server)
   assert.equal(choice?.queued?.values, values)
   assert.equal(choice?.needsAttention, true)
+})
+
+
+test('a different editor queued on the same original version is never automatically rebased', () => {
+  const other = { id: original.id, revision: 'other', session: 'second-tab', base: original, values: draft }
+  const result = confirmBibleNoteEdit({
+    [original.id]: { base: original, queued, next: other },
+  }, original.id, queued.revision, server)
+  assert.deepEqual(result[original.id]?.base, original)
+  assert.deepEqual(result[original.id]?.queued?.values, draft)
+  assert.equal(result[original.id]?.queued?.session, 'second-tab')
+})
+
+
+test('saving in one editor keeps the other editor’s unsubmitted draft recoverable', () => {
+  const baseline = { ...draft, title: original.title }
+  const first = { ...draft, title: 'First editor draft' }
+  const second = { ...draft, title: 'Second editor draft' }
+  const fromA = preserveBibleEditorDraft({ base: original }, 'tab-a', original, baseline, first)
+  const fromB = preserveBibleEditorDraft(fromA, 'tab-b', original, baseline, second)
+  assert.deepEqual(fromB.draft, first)
+  assert.deepEqual(fromB.otherDrafts?.['tab-b']?.values, second)
+  const savedA = preserveBibleEditorDraft(fromB, 'tab-a', original, baseline)
+  assert.equal(savedA.draft, undefined)
+  assert.deepEqual(savedA.otherDrafts?.['tab-b']?.values, second)
+  const updatedAfterReopen = preserveBibleEditorDraft(savedA, 'reopened-tab', original, second, {
+    ...second, title: 'Reopened draft',
+  })
+  assert.equal(updatedAfterReopen.draft?.title, 'Reopened draft')
+  assert.equal(updatedAfterReopen.otherDrafts, undefined)
+})
+
+
+test('an unverifiable missing original can keep the queued text on device without deleting another draft', () => {
+  const missing: BibleNoteEdit = { ...edit, conflict: { token: 'missing', server: null, missing: true } }
+  const local = resolveBibleNoteConflict(missing, 'missing', { kind: 'keep-deletion' })
+  assert.equal(local?.originalMissing, true)
+  assert.equal(local?.originalDeleted, false)
+  assert.equal(local?.queued, undefined)
+  assert.deepEqual(local?.draft, draft)
+  assert.deepEqual(local?.otherDrafts?.['unavailable-submitted']?.values, queued.values)
+  const replacement = resolveBibleNoteConflict(missing, 'missing', {
+    kind: 'save-as-new', id: 'newnote20261221', revision: 'copy-of-unavailable',
+  })
+  assert.equal(replacement?.queued?.create, true)
+  assert.deepEqual(replacement?.queued?.values, queued.values)
+})
+
+
+test('another editor changing a reopened create draft forces a separate local workspace', () => {
+  const shared = { writer: 'editor-a', writerEpoch: 'revision-b', draft }
+  assert.equal(bibleCreationWriteKey('create-slot', 'editor-b', 'revision-a', shared), 'editor-b')
+  assert.equal(bibleCreationWriteKey('create-slot', 'editor-b', 'revision-b', shared), 'create-slot')
+  assert.equal(bibleCreationWriteKey('create-slot', 'editor-a', 'revision-a', shared), 'create-slot')
+  assert.equal(bibleCreationWriteKey('editor-b', 'editor-b', 'revision-a', shared), 'editor-b')
+})
+
+
+test('a stale explicit create save after acknowledgement must stay local even with unchanged writer epoch', () => {
+  const pending = { writer: 'editor-a', writerEpoch: 'epoch', queued }
+  const reviewed = bibleCreationSaveState(pending)
+  assert.equal(bibleCreationSaveNeedsReview(reviewed, { ...pending, queued: { ...queued, attempted: false } }), false)
+  assert.equal(bibleCreationSaveNeedsReview(reviewed, {
+    writer: pending.writer, writerEpoch: pending.writerEpoch, syncedId: original.id,
+  }), true)
+  assert.equal(bibleCreationSaveNeedsReview(reviewed, {
+    writer: pending.writer, writerEpoch: pending.writerEpoch, conflictId: original.id,
+  }), true)
 })

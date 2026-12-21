@@ -55,7 +55,7 @@ export async function deleteBibleNote(id: string): Promise<void> {
 /**
  * List Bible notes with optional search/filter.
  */
-export async function listBibleNotes(params?: BibleNoteSearchParams): Promise<{
+export async function listBibleNotes(params?: BibleNoteSearchParams, options?: RecordOptions): Promise<{
   items: BibleNote[]
   totalPages: number
   totalItems: number
@@ -91,6 +91,7 @@ export async function listBibleNotes(params?: BibleNoteSearchParams): Promise<{
   const result = await pb.collection(COLLECTION).getList(page, perPage, {
     filter: filters.length > 0 ? filters.join(' && ') : undefined,
     sort: '-date',
+    ...options,
   })
 
   return {

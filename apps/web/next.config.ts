@@ -1,10 +1,14 @@
 import type { NextConfig } from 'next'
 import withPWA, { runtimeCaching } from '@ducanh2912/next-pwa'
+import { appBrand, getAppManifestRewrites } from './src/lib/app-brand'
 import { BIBLE_NOTE_SHELL_CACHE } from './src/lib/bible-note-shell'
 
 const nextConfig: NextConfig = {
   output: 'standalone',
   transpilePackages: ['@bible-notes/shared', '@bible-notes/pocketbase-client'],
+  async rewrites() {
+    return getAppManifestRewrites(appBrand.variant)
+  },
   async headers() {
     return [
       {
@@ -40,8 +44,16 @@ export default process.env.NODE_ENV === 'development'
       dynamicStartUrl: false,
       reloadOnOnline: false,
       disable: false,
+      // On dev the stable URL is rewritten, so its on-disk gold content hash
+      // is the wrong revision for a manifest precache. Refresh it online instead.
+      ...(appBrand.variant === 'dev' ? { publicExcludes: ['!noprecache/**/*', '!manifest.json'] } : {}),
       workboxOptions: {
         runtimeCaching: [
+          ...(appBrand.variant === 'dev' ? [{
+            urlPattern: ({ sameOrigin, url }: { sameOrigin: boolean; url: URL }) =>
+              sameOrigin && url.pathname === '/manifest.json',
+            handler: 'NetworkOnly' as const,
+          }] : []),
           {
             // Keep in sync with the documents warmed by prepareBibleNoteShell.
             urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.mode === 'navigate' &&

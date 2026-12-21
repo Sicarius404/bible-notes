@@ -34,6 +34,7 @@ services:
       dockerfile: Dockerfile.web
       args:
         - NEXT_PUBLIC_APP_URL=https://bible-dev.zonit.co.za
+        - NEXT_PUBLIC_APP_VARIANT=dev
         - NEXT_PUBLIC_POCKETBASE_URL=https://bible-dev.zonit.co.za
     container_name: bible-notes-dev-web
     restart: unless-stopped

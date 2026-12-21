@@ -6,10 +6,13 @@
  */
 const PUBLIC_FILES = new Set([
   '/manifest.json',
+  '/manifest-dev.json',
   '/manifest.webmanifest',
   '/sw.js',
   '/icon.svg',
+  '/dev-icon.svg',
   '/apple-touch-icon.png',
+  '/dev-apple-touch-icon.png',
   '/favicon.ico',
   '/robots.txt',
 ])
