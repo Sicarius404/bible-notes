@@ -2,12 +2,9 @@
 
 import type { BibleNote } from '@bible-notes/shared'
 import HtmlContent from '@/components/content/html-content'
-import NoteConflict from './note-conflict'
+import NoteConflict, { ConflictPanel } from './note-conflict'
 import type { BibleNoteValues } from '@/lib/offline-bible-note-sync'
 import type { BibleNoteConflictChoice, CompetingBibleNoteSaveChoice } from '@/lib/bible-note-conflict'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { useId } from 'react'
 
 type NoteVersion = Pick<BibleNote, 'title' | 'date' | 'content' | 'verse_refs'>
 
@@ -45,38 +42,20 @@ export default function BibleNoteConflict({
 }
 
 export function CompetingBibleNoteSaves({
-  existing, incoming, resolving, choose,
+  existing, existingQueued, incoming, resolving, choose,
 }: {
   existing: NoteVersion
+  existingQueued: boolean
   incoming: BibleNoteValues
   resolving: boolean
   choose: (choice: CompetingBibleNoteSaveChoice['kind']) => void
 }) {
-  const title = useId()
-  return (
-    <section aria-labelledby={title}>
-      <Card className="border-primary/40">
-        <CardHeader>
-          <CardTitle id={title}>Choose which saved version to keep</CardTitle>
-          <p role="status" className="text-sm text-muted-foreground">Needs attention</p>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <Version heading="Current saved version" note={existing} />
-            <Version heading="Replacement follow-up save" note={incoming} />
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={resolving}
-              onClick={() => choose('keep-existing')}>
-              Keep current save
-            </Button>
-            <Button type="button" variant="outline" disabled={resolving}
-              onClick={() => choose('keep-incoming')}>
-              Keep follow-up save
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-    </section>
-  )
+  return <ConflictPanel
+    heading={existingQueued ? 'Choose which queued save to keep' : 'Review incoming queued save'}
+    local={<Version heading={existingQueued ? 'Existing queued save' : 'Confirmed version'} note={existing} />}
+    other={<Version heading="Incoming queued save" note={incoming} />}
+    resolving={resolving}
+    first={{ label: existingQueued ? 'Keep existing queued save' : 'Keep confirmed version', select: () => choose('keep-existing') }}
+    second={{ label: 'Keep incoming queued save', select: () => choose('keep-incoming') }}
+  />
 }

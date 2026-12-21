@@ -1,8 +1,8 @@
 import type { BibleNoteSubmission, BibleNoteValues } from './offline-bible-note-sync'
 import type { NoteCollection, OfflineCollection } from './offline-collections'
 import type { BibleNote } from '@bible-notes/shared'
-import { confirmBibleNoteEdit, mergeCreateConflict, sameBibleNoteValues } from './bible-note-conflict'
-import { updateLibraryNote } from './offline-bible-note-library'
+import { confirmBibleNoteEdit, mergeCreateConflict, mergeQueuedSave } from './bible-note-conflict'
+import { updateLibraryNote, type LibrarySnapshot } from './offline-bible-note-library'
 
 export type BibleNoteCreation = {
   draft?: BibleNoteValues
@@ -64,8 +64,23 @@ export async function accessBibleNoteCreation(
   return accessAccountStore('bible-note-creation', account, {}, change)
 }
 
-export function accessBibleNoteLibrary(account: string, change?: (notes: BibleNote[] | null) => BibleNote[] | null) {
-  return accessAccountStore<BibleNote[] | null>('bible-note-library', account, null, change)
+export function accessLibrarySnapshot(account: string, change?: (current: LibrarySnapshot) => LibrarySnapshot) {
+  return accessAccountStore<LibrarySnapshot>('bible-note-library', account, null, change)
+}
+
+export async function accessBibleNoteLibrary(account: string, change?: (current: LibrarySnapshot) => LibrarySnapshot) {
+  const snapshot = await accessLibrarySnapshot(account, change)
+  return Array.isArray(snapshot) ? snapshot : null
+}
+
+function updateStoredLibrary(store: IDBObjectStore, account: string, id: string, note: BibleNote,
+  result: { library?: BibleNote[] | null }) {
+  const snapshot = store.get(account)
+  snapshot.onsuccess = () => {
+    const updated = updateLibraryNote(snapshot.result ?? null, id, note)
+    store.put(updated, account)
+    result.library = Array.isArray(updated) ? updated : null
+  }
 }
 
 export type BibleNoteEdit = {
@@ -80,6 +95,7 @@ export type BibleNoteEdit = {
   competingSave?: {
     token: string
     submission: BibleNoteSubmission & { session: string; base: BibleNote }
+    additional?: Array<BibleNoteSubmission & { session: string; base: BibleNote }>
   }
   originalDeleted?: boolean
   replacementId?: string
@@ -93,6 +109,54 @@ export function accessBibleNoteEdits(account: string, change?: (current: BibleNo
 }
 
 type CreationConfirmation = { creation: BibleNoteCreation; edits?: BibleNoteEdits; library?: BibleNote[] | null }
+
+// A second tab may have handed the create to the edit queue while this
+// editor was open. Check both stores before accepting a new submission.
+export async function writeCreationForm(
+  account: string, values: BibleNoteValues, reviewedId: string | undefined, submission?: BibleNoteSubmission,
+) {
+  const db = await openDatabase()
+  return new Promise<CreationConfirmation & { accepted: boolean }>((resolve, reject) => {
+    const tx = db.transaction(['bible-note-creation', 'bible-note-edits'], 'readwrite')
+    const creations = tx.objectStore('bible-note-creation')
+    const edits = tx.objectStore('bible-note-edits')
+    const result: CreationConfirmation & { accepted: boolean } = { creation: {}, accepted: false }
+    const request = creations.get(account)
+    request.onsuccess = () => {
+      const current: BibleNoteCreation = request.result ?? {}
+      const save = () => {
+        const queued = current.queued
+        result.creation = !submission ? { ...current, draft: values }
+          : queued?.attempted ? { ...current, draft: undefined, next: { ...submission, id: queued.id } }
+            : { queued: { ...submission, id: queued?.id ?? submission.id } }
+        creations.put(result.creation, account)
+        result.accepted = true
+      }
+      const id = current.conflictId
+      if (!id) return save()
+      const pending = edits.get(account)
+      pending.onsuccess = () => {
+        const all: BibleNoteEdits = pending.result ?? {}
+        const edit = all[id]
+        result.creation = current
+        result.edits = all
+        if (id === reviewedId && edit && !edit.conflict && !edit.competingSave) return save()
+        // Never silently create a duplicate from a stale form. Retain its
+        // text as a local draft, leaving both queued versions untouched.
+        if (edit && !current.draft && !edit.draft) {
+          result.edits = { ...all, [id]: { ...edit, draft: values, draftBase: edit.base } }
+          edits.put(result.edits, account)
+        } else {
+          result.creation = { ...current, draft: values }
+          creations.put(result.creation, account)
+        }
+        result.accepted = !submission
+      }
+    }
+    tx.oncomplete = () => resolve(result)
+    tx.onabort = () => reject(tx.error)
+  })
+}
 
 // Commit the confirmed note and hand any subsequent Save to the guarded edit
 // queue atomically. A crash must never leave a gap between the two queues.
@@ -111,33 +175,15 @@ export async function acknowledgeBibleNoteCreation(account: string, revision: st
       if (current.queued?.revision !== revision) return
       result.creation = { draft: current.draft, syncedId: note.id, followUpRevision: current.next?.revision }
       creations.put(result.creation, account)
-      const snapshot = library.get(account)
-      snapshot.onsuccess = () => {
-        result.library = updateLibraryNote(snapshot.result ?? null, note.id, note)
-        if (result.library) library.put(result.library, account)
-      }
+      updateStoredLibrary(library, account, note.id, note, result)
       const next = current.next
       if (!next) return
       const pending = edits.get(account)
       pending.onsuccess = () => {
         const all: BibleNoteEdits = pending.result ?? {}
-        const existing = all[note.id]
-        const queued = { ...next, id: note.id, session: next.revision }
-        let updated: BibleNoteEdit
-        if (!existing?.queued) {
-          updated = { ...existing, base: note, queued }
-        } else if (sameBibleNoteValues((existing.next ?? existing.queued).values, next.values)) {
-          updated = existing
-        } else {
-          updated = {
-            ...existing,
-            needsAttention: true,
-            competingSave: existing.competingSave ?? {
-              token: crypto.randomUUID(),
-              submission: { ...queued, base: note },
-            },
-          }
-        }
+        const updated = mergeQueuedSave(all[note.id], {
+          ...next, id: note.id, session: next.revision, base: note,
+        })
         result.edits = { ...all, [note.id]: updated }
         edits.put(result.edits, account)
       }
@@ -199,11 +245,7 @@ export async function transferBibleNoteCreationConflict(
         edits.put(result.edits, account)
       }
       if (!server) return
-      const snapshot = library.get(account)
-      snapshot.onsuccess = () => {
-        result.library = updateLibraryNote(snapshot.result ?? null, server.id, server)
-        if (result.library) library.put(result.library, account)
-      }
+      updateStoredLibrary(library, account, server.id, server, result)
     }
     tx.oncomplete = () => resolve(result)
     tx.onabort = () => reject(tx.error)
@@ -229,12 +271,8 @@ export async function acknowledgeBibleNoteEdit(
       result.edits = confirmBibleNoteEdit(current, id, revision, note)
       if (result.edits === current) return
 
-      const snapshot = library.get(account)
-      snapshot.onsuccess = () => {
-        result.library = updateLibraryNote(snapshot.result ?? null, id, note)
-        library.put(result.library, account)
-        edits.put(result.edits, account)
-      }
+      updateStoredLibrary(library, account, id, note, result)
+      edits.put(result.edits, account)
     }
     transaction.oncomplete = () => resolve(result)
     transaction.onabort = () => reject(transaction.error)

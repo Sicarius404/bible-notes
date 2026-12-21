@@ -1,5 +1,6 @@
 'use client'
 
+import { withRequestTimeout } from '@/lib/request-timeout'
 import { useSyncQueue } from './use-sync-queue'
 import { useCallback, useEffect } from 'react'
 import { CancelledError, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -193,9 +194,9 @@ export function useCollectionRecord<K extends NoteCollection>(collection: K, id:
   const canUseServer = online && isAuthenticated
   const remote = useQuery({
     queryKey: detailKey(account, collection, id),
-    queryFn: ({ signal }) => getPocketBase().collection(collection).getOne<CollectionNote<K>>(id, {
-      requestKey: null, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-    }),
+    queryFn: ({ signal }) => withRequestTimeout(signal, 8000, (requestSignal) => getPocketBase().collection(collection).getOne<CollectionNote<K>>(id, {
+      requestKey: null, signal: requestSignal,
+    })),
     retry: false,
     enabled: canUseServer && !!id,
   })
@@ -295,7 +296,7 @@ function useSyncCollection(collection: NoteCollection) {
   const client = useQueryClient()
   const pending = Object.values(data?.work ?? {}).flatMap((entry) =>
     entry.queued && !entry.conflict && !entry.rejected ? [entry.queued.revision, entry.next?.revision] : [],
-  ).join(',')
+  )
 
   const sync = useCallback(async () => {
     const state = await accessOfflineCollection(account, collection)

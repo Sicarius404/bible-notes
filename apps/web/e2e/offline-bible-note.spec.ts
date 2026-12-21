@@ -7,6 +7,25 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(pocketbaseUrl).hostnam
   throw new Error('Run this workflow against a local test PocketBase database.')
 }
 
+// Playwright serializes this function into the page, including on reload.
+function observeCollectionWrites(mark: 'draft-write' | 'pending-draft' | 'collection-write' | 'deletion-refreshed') {
+  const put = IDBObjectStore.prototype.put
+  IDBObjectStore.prototype.put = function (value, key) {
+    if (this.name === 'offline-collections') {
+      const group = String(key).includes('small_group_notes')
+      if (mark === 'draft-write' && String(key).includes('sermons') && value.work.new?.draft) {
+        performance.mark(mark)
+      } else if (mark === 'pending-draft' && group &&
+        Object.values(value.work).some(item => !!(item as { draft?: unknown }).draft)) {
+        performance.mark(mark)
+      } else if (mark === 'collection-write' || (mark === 'deletion-refreshed' && group && !value.library.length)) {
+        this.transaction.addEventListener('complete', () => performance.mark(mark))
+      }
+    }
+    return put.call(this, value, key)
+  }
+}
+
 async function testAccount() {
   const pb = new PocketBase(pocketbaseUrl)
   const email = `bib8-${randomUUID()}@example.com`
@@ -625,15 +644,7 @@ test('typing a burst of sermon text only stores one draft after the pause', asyn
   await page.goto('/sermons/new')
   const title = page.getByLabel('Title')
   await expect(title).toBeVisible()
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put
-    IDBObjectStore.prototype.put = function (value, key) {
-      if (this.name === 'offline-collections' && String(key).includes('sermons') && value.work.new?.draft) {
-        performance.mark('draft-write')
-      }
-      return put.call(this, value, key)
-    }
-  })
+  await page.evaluate(observeCollectionWrites, 'draft-write')
   await title.pressSequentially('One short sermon title')
   await expect(page.getByText('Draft on device', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => performance.getEntriesByName('draft-write').length)).toBe(1)
@@ -726,7 +737,7 @@ test('a slow first navigation still uses the network when the cached page is mis
   expect(delayed).toBe(true)
 })
 
-test('a lost edit response preserves the next Save separately from later typing', async ({ page, context }) => {
+test('a lost edit response preserves the next queued save separately from the local draft', async ({ page, context }) => {
   const pb = await signIn(page, client => client.collection('bible_notes').create({
     title: 'Original', date: '2026-10-01', verse_refs: ['Genesis 12:2'],
     content: '<p>Original text.</p>', user_id: client.authStore.record?.id,
@@ -783,16 +794,7 @@ for (const first of ['detail', 'save']) {
     await expect.poll(() => !!save && !!detail).toBe(true)
     const topic = reopened.getByLabel('Topic', { exact: true })
     await expect(topic).toHaveValue('Submitted group', { timeout: 2000 })
-    await reopened.evaluate(() => {
-      const put = IDBObjectStore.prototype.put
-      IDBObjectStore.prototype.put = function (value, key) {
-        if (this.name === 'offline-collections' && String(key).includes('small_group_notes') &&
-          Object.values(value.work).some(item => !!(item as { draft?: unknown }).draft)) {
-          performance.mark('pending-draft')
-        }
-        return put.call(this, value, key)
-      }
-    })
+    await reopened.evaluate(observeCollectionWrites, 'pending-draft')
     await topic.selectText()
     await topic.pressSequentially('Private changes')
     // While an acknowledgement could remount the editor, each change is durable.
@@ -818,13 +820,15 @@ for (const first of ['detail', 'save']) {
   })
 }
 
-test('stalled group without a local copy offers retry', async ({ page }) => {
-  await signIn(page)
-  const id = 'aaaaaaaaaaaaaaa'
-  await page.route(`**/api/collections/small_group_notes/records/${id}`, () => {})
-  await page.goto(`/small-groups/${id}`)
-  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible({ timeout: 12000 })
-})
+for (const [path, collection] of [['small-groups', 'small_group_notes'], ['bible-notes', 'bible_notes']]) {
+  test(`stalled ${path} request without a local copy offers retry`, async ({ page }) => {
+    await signIn(page)
+    const id = 'aaaaaaaaaaaaaaa'
+    await page.route(`**/api/collections/${collection}/records/${id}`, () => {})
+    await page.goto(`/${path}/${id}`)
+    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible({ timeout: 13000 })
+  })
+}
 
 for (const choice of ['Keep local version', 'Keep server version']) {
   test(`changed create after lost response supports ${choice}`, async ({ page, context }) => {
@@ -863,6 +867,8 @@ for (const choice of ['Keep local version', 'Keep server version']) {
     await page.reload()
     await expect(conflict.getByText('Later submission')).toBeVisible()
     await expect(conflict.getByText('Remote edit')).toBeVisible()
+    await page.getByText('Note editor', { exact: true }).click()
+    await title.fill('Typed during conflict review')
     if (choice === 'Keep local version') {
       await records.update(original.id, { title: 'Changed again' })
       await conflict.getByRole('button', { name: choice }).click()
@@ -873,12 +879,17 @@ for (const choice of ['Keep local version', 'Keep server version']) {
     await expect.poll(async () => (await records.getFullList()).map(({ id, title }) => [id, title]))
       .toEqual([[original.id, choice === 'Keep local version' ? 'Later submission' : 'Remote edit']])
     await page.goto(`/bible-notes/${original.id}`)
-    await expect(title).toHaveValue('Unsubmitted text')
+    await expect(title).toHaveValue('Typed during conflict review')
   })
 }
 
-for (const competing of [false, true]) {
-  test(`replacement retains the second Save alongside a destination ${competing ? 'save' : 'draft'}`, async ({ page, context }) => {
+for (const { destination, competing, hasDraft, stale } of [
+  { destination: 'local draft', competing: false, hasDraft: true },
+  { destination: 'queued save and local draft', competing: true, hasDraft: true },
+  { destination: 'queued save', competing: true, hasDraft: false },
+  { destination: 'local draft and two competing queued saves', competing: true, hasDraft: true, stale: true },
+]) {
+  test(`replacement retains the second queued save alongside a destination ${destination}`, async ({ page, context }) => {
     const pb = await signIn(page, client => client.collection('bible_notes').create({
       title: 'Original', date: '2026-10-01', verse_refs: ['John 3:16'],
       content: '<p>Reflection</p>', user_id: client.authStore.record?.id,
@@ -907,33 +918,55 @@ for (const competing of [false, true]) {
     await expect(save).toBeDisabled()
     const [replacement] = await records.getFullList()
     const url = `/bible-notes/${replacement.id}`
-    const second = await context.newPage()
-    // The second tab must not reconcile the first tab's outstanding request.
-    await second.route(createUrl, route => route.abort('connectionreset'))
-    await second.route('**/api/bible-notes/*/offline-save', route => route.abort('connectionreset'))
-    await second.goto(url)
-    await second.getByRole('button', { name: 'Edit', exact: true }).click()
+    const openDestination = async () => {
+      const tab = await context.newPage()
+      // Other tabs must not reconcile the first tab's outstanding request.
+      await tab.route(createUrl, route => route.abort('connectionreset'))
+      await tab.route('**/api/bible-notes/*/offline-save', route => route.abort('connectionreset'))
+      await tab.goto(url)
+      await tab.getByRole('button', { name: 'Edit', exact: true }).click()
+      return tab
+    }
+    const staleTab = stale ? await openDestination() : undefined
+    const second = await openDestination()
     const otherTitle = second.getByLabel('Title', { exact: true })
     if (competing) {
       await otherTitle.fill('Destination submission')
       await second.getByRole('button', { name: 'Save Changes' }).click()
       await expect(second.getByText('Waiting to sync', { exact: true })).toBeVisible()
     }
-    await otherTitle.fill('Destination draft C')
-    await expect(second.getByText('Local draft', { exact: true })).toBeVisible()
+    if (hasDraft) {
+      await otherTitle.fill('Destination draft C')
+      await expect(second.getByText('Local draft', { exact: true })).toBeVisible()
+    }
     await second.close()
     await release!()
     await expect(page.getByRole('link', { name: 'Open saved note' })).toBeVisible()
+    if (staleTab) {
+      await staleTab.getByLabel('Title', { exact: true }).fill('Third submission')
+      await staleTab.getByRole('button', { name: 'Save Changes' }).click()
+      await expect(staleTab.getByRole('button', { name: 'Keep incoming queued save' })).toBeVisible()
+      await staleTab.close()
+    }
     await page.goto(url)
     if (competing) {
       await expect(page.getByText('Destination submission', { exact: true })).toBeVisible()
       await expect(page.getByText('Second submission B', { exact: true })).toBeVisible()
       expect((await records.getOne(replacement.id)).title).toBe('Replacement A')
-      await page.getByRole('button', { name: 'Keep follow-up save' }).click()
+      await page.getByRole('button', { name: 'Keep incoming queued save' }).click()
+    }
+    if (stale) {
+      await expect(page.getByText('Third submission', { exact: true })).toBeVisible()
+      await expect(page.getByText('Second submission B', { exact: true })).toBeVisible()
+      await page.getByRole('button', { name: 'Keep existing queued save' }).click()
     }
     await expect.poll(async () => (await records.getFullList()).map(note => note.title)).toEqual(['Second submission B'])
-    await page.reload()
-    await expect(title).toHaveValue('Destination draft C')
+    if (hasDraft) {
+      await page.reload()
+      await expect(title).toHaveValue('Destination draft C')
+    } else {
+      await expect(title).toHaveValue('Second submission B')
+    }
   })
 }
 
@@ -987,15 +1020,7 @@ test('late refresh preserves confirmations and an existing queued, next and draf
     }
     await route.continue()
   })
-  await page.addInitScript(() => {
-    const put = IDBObjectStore.prototype.put
-    IDBObjectStore.prototype.put = function (value, key) {
-      if (this.name === 'offline-collections') {
-        this.transaction.addEventListener('complete', () => performance.mark('collection-write'))
-      }
-      return put.call(this, value, key)
-    }
-  })
+  await page.addInitScript(observeCollectionWrites, 'collection-write')
   await page.goto('about:blank')
   await context.setOffline(false)
   await page.goto('/settings')
@@ -1059,19 +1084,38 @@ test('only a complete refresh removes an unchanged deleted record', async ({ pag
   const link = page.locator(`a[href="/small-groups/${original.id}"]`)
   await expect(link).toHaveCount(1)
   await page.unroute(pattern)
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put
-    IDBObjectStore.prototype.put = function (value, key) {
-      if (this.name === 'offline-collections' && String(key).includes('small_group_notes') && !value.library.length) {
-        this.transaction.addEventListener('complete', () => performance.mark('deletion-refreshed'))
-      }
-      return put.call(this, value, key)
-    }
-  })
+  await page.evaluate(observeCollectionWrites, 'deletion-refreshed')
   await context.setOffline(false)
   await expect.poll(() => page.evaluate(() => performance.getEntriesByName('deletion-refreshed').length)).toBeGreaterThan(0)
   await context.setOffline(true)
   await page.reload()
   await expect(page.getByText('Small Groups available offline', { exact: true })).toBeVisible()
   await expect(link).toHaveCount(0)
+})
+
+test('a queued save confirmed during the first offline library download survives a stale response', async ({ page, context }) => {
+  let release: (() => Promise<void>) | undefined
+  await page.route('**/api/collections/bible_notes/records?**', async route => {
+    if (!new URL(route.request().url()).searchParams.has('skipTotal')) return route.continue()
+    const response = await route.fetch()
+    expect(response.ok()).toBe(true)
+    release = () => route.fulfill({ response })
+  })
+  await signIn(page)
+  await expect.poll(() => !!release).toBe(true)
+  await page.getByRole('link', { name: 'New Note', exact: true }).click()
+  await page.getByLabel('Title', { exact: true }).fill('First download confirmation')
+  await page.getByLabel('Verse References').fill('John 3:16')
+  await page.getByLabel('Verse References').press('Enter')
+  await page.getByRole('textbox', { name: 'Write your notes here...' }).fill('Saved before the download finished.')
+  await page.getByRole('button', { name: 'Save Note', exact: true }).click()
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  const ready = page.getByText('Bible Notes available offline', { exact: true })
+  await expect(ready).toHaveCount(0)
+  await release!()
+  await expect(ready).toBeVisible()
+  await context.setOffline(true)
+  await page.goto('/bible-notes')
+  await expect(page.getByText('First download confirmation', { exact: true })).toBeVisible()
 })

@@ -10,6 +10,7 @@ import type { BibleNote } from '@bible-notes/shared'
 import { bibleNoteLibraryKey } from '@/hooks/use-bible-note-library'
 import {
   accessBibleNoteCreation,
+  writeCreationForm,
   acknowledgeBibleNoteCreation,
   transferBibleNoteCreationConflict,
   type BibleNoteCreation,
@@ -19,8 +20,8 @@ import { createBibleNoteId, syncBibleNoteCreate, type BibleNoteValues } from '@/
 type BibleNoteSync = {
   creation: BibleNoteCreation | undefined
   storageError: boolean
-  saveDraft: (values: BibleNoteValues) => Promise<void>
-  submit: (values: BibleNoteValues) => Promise<void>
+  saveDraft: (values: BibleNoteValues) => Promise<boolean>
+  submit: (values: BibleNoteValues) => Promise<boolean>
 }
 
 const BibleNoteSyncContext = createContext<BibleNoteSync | null>(null)
@@ -131,27 +132,26 @@ function AccountBibleNoteSync({ children, userId }: { children: React.ReactNode;
   }, [accessCreation])
 
   const pending = !creation?.needsAttention && creation?.queued
-    ? [creation.queued.revision, creation.next?.revision].join(',') : undefined
+    ? [creation.queued.revision, creation.next?.revision] : []
   useSyncQueue(account, 'creates', pending, sync)
 
-  const saveDraft = useCallback(async (values: BibleNoteValues) => {
-    const current = await accessCreation((latest) => ({ ...latest, draft: values }))
-    setLocalWriteError(!current)
-  }, [accessCreation])
+  const reviewedId = creation?.conflictId
+  const write = useCallback(async (values: BibleNoteValues, submit: boolean) => {
+    try {
+      const result = await writeCreationForm(account, values, reviewedId,
+        submit ? { id: createBibleNoteId(), revision: crypto.randomUUID(), values } : undefined)
+      if (result.edits) queryClient.setQueryData(['bible-note-edits', account], result.edits)
+      setCreation(result.creation)
+      setLocalWriteError(false)
+      return result.accepted
+    } catch {
+      setLocalWriteError(true)
+      return false
+    }
+  }, [account, queryClient, reviewedId])
 
-  const submit = useCallback(async (values: BibleNoteValues) => {
-    const id = createBibleNoteId()
-    const revision = crypto.randomUUID()
-    const current = await accessCreation((latest) => {
-      // An attempted create may already exist. Preserve its submitted version
-      // for reconciliation before updating the same note.
-      if (latest.queued?.attempted) {
-        return { ...latest, draft: undefined, next: { id: latest.queued.id, revision, values } }
-      }
-      return { queued: { id: latest.queued?.id ?? id, revision, values } }
-    })
-    setLocalWriteError(!current)
-  }, [accessCreation])
+  const saveDraft = useCallback((values: BibleNoteValues) => write(values, false), [write])
+  const submit = useCallback((values: BibleNoteValues) => write(values, true), [write])
 
   return (
     <BibleNoteSyncContext.Provider value={{ creation, storageError: storageError || localWriteError, saveDraft, submit }}>

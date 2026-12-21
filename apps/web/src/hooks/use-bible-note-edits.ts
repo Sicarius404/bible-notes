@@ -9,7 +9,8 @@ import { ClientResponseError } from 'pocketbase'
 import { acknowledgeBibleNoteEdit, accessBibleNoteEdits, accessBibleNoteLibrary, type BibleNoteEdit, type BibleNoteEdits } from '@/lib/offline-bible-note-storage'
 import { createBibleNoteId, syncBibleNoteCreate, type BibleNoteValues } from '@/lib/offline-bible-note-sync'
 import {
-  mergeCreateConflict,
+  recordBibleNoteCreateConflict,
+  mergeQueuedSave,
   resolveBibleNoteConflict,
   resolveCompetingBibleNoteSave,
   sameBibleNoteValues,
@@ -53,16 +54,30 @@ export function useBibleNoteEdit(note: BibleNote | undefined) {
   const account = useBibleNoteAccount()
   const client = useQueryClient()
   const [writeFailed, setWriteFailed] = useState(false)
+  const [draftCollision, setDraftCollision] = useState(false)
+  const knownDraft = note && edits.data?.[note.id]?.draft
   const editorSession = useRef<string | undefined>(undefined)
 
   const write = useCallback(async (values: BibleNoteValues, submit: boolean) => {
     if (!note) return false
     const session = editorSession.current ??= crypto.randomUUID()
+    let collision = false
     try {
       await update(note.id, (previous) => {
         const base = previous?.syncedSession === session && previous.base.updated_at > note.updated_at
           ? previous.base : note
-        if (submit && previous?.competingSave) return previous
+        if (previous?.competingSave) {
+          if (submit) {
+            return mergeQueuedSave(previous, { id: note.id, revision: crypto.randomUUID(), values, session, base })
+          }
+          if (previous.draft && previous.draftSession !== session &&
+            (draftCollision || !knownDraft || !sameBibleNoteValues(previous.draft, knownDraft))) {
+            // Another editor already owns a different local draft. Let the
+            // user explicitly queue this text before resolving the conflict.
+            collision = true
+            return previous
+          }
+        }
         if (submit && previous?.queued?.attempted && !previous.needsAttention) {
           return {
             ...previous, draft: undefined, draftBase: undefined, draftSession: undefined,
@@ -85,13 +100,14 @@ export function useBibleNoteEdit(note: BibleNote | undefined) {
           queued: { id: create ? previous?.queued?.id ?? createBibleNoteId() : note.id, values, revision: crypto.randomUUID(), session, create },
         }
       })
+      setDraftCollision(collision)
       setWriteFailed(false)
-      return true
+      return !collision
     } catch {
       setWriteFailed(true)
       return false
     }
-  }, [note, update])
+  }, [note, update, knownDraft, draftCollision])
 
   const resolve = useCallback(async (token: string, choice: BibleNoteConflictChoice) => {
     if (!note) return
@@ -139,6 +155,7 @@ export function useBibleNoteEdit(note: BibleNote | undefined) {
     resolveCompeting,
     loading: edits.isPending,
     storageError: edits.isError || writeFailed,
+    draftCollision,
     resetEditorSession: () => { editorSession.current = undefined },
     saveDraft: useCallback((values: BibleNoteValues) => write(values, false), [write]),
     submit: useCallback((values: BibleNoteValues) => write(values, true), [write]),
@@ -151,7 +168,7 @@ export function useSyncBibleNoteEdits() {
   const client = useQueryClient()
   const pending = Object.values(data ?? {}).flatMap((edit) =>
     edit.queued && !edit.needsAttention && !edit.competingSave ? [edit.queued.revision, edit.next?.revision] : [],
-  ).join(',')
+  )
 
   const sync = useCallback(async () => {
     const pb = getPocketBase()
@@ -198,27 +215,7 @@ export function useSyncBibleNoteEdits() {
                 }
                 : latest)
             } else {
-              await updateEdits((all) => {
-                const latest = all[id]
-                if (latest?.queued?.revision !== queued.revision) return all
-                const existing = all[server.id]
-                const deleted: BibleNoteEdit = { base: latest.base, originalDeleted: true, replacementId: server.id }
-                const conflictEdit: BibleNoteEdit = {
-                  base: server,
-                  queued: { ...latest.queued, id: server.id, attempted: true, create: true },
-                  ...(latest.next ? { next: { ...latest.next, id: server.id, base: server } } : {}),
-                  ...(latest.draft ? { draft: latest.draft, draftBase: server, draftSession: latest.draftSession } : {}),
-                  needsAttention: true,
-                  conflict: { token: crypto.randomUUID(), server },
-                }
-                return {
-                  ...all,
-                  [id]: existing?.draft && latest.draft
-                    ? { ...deleted, draft: latest.draft, draftBase: latest.draftBase, draftSession: latest.draftSession }
-                    : deleted,
-                  [server.id]: mergeCreateConflict(existing, conflictEdit),
-                }
-              })
+              await updateEdits((all) => recordBibleNoteCreateConflict(all, id, queued.revision, server))
             }
             await rememberBibleNote(client, account, id, server)
           } else if (result.status === 'deleted') {

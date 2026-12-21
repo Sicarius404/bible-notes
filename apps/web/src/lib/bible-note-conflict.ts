@@ -25,13 +25,19 @@ export function resolveCompetingBibleNoteSave(
   const competing = edit?.competingSave
   if (!edit || !competing || competing.token !== reviewedToken) return
 
+  const [nextSubmission, ...remainingSubmissions] = competing.additional ?? []
+  const keepIncoming = choice.kind === 'keep-incoming'
   const cleared: BibleNoteEdit = {
     ...edit,
-    competingSave: undefined,
-    needsAttention: !!edit.conflict,
+    competingSave: nextSubmission ? {
+      token: crypto.randomUUID(),
+      submission: nextSubmission,
+      ...(remainingSubmissions.length ? { additional: remainingSubmissions } : {}),
+    } : undefined,
+    needsAttention: !!edit.conflict || !!nextSubmission,
     conflict: edit.conflict && { ...edit.conflict, token: crypto.randomUUID() },
   }
-  if (choice.kind === 'keep-existing') return cleared
+  if (!keepIncoming) return cleared
 
   const { submission } = competing
   const base = edit.conflict?.server ?? edit.base
@@ -93,7 +99,6 @@ export function confirmBibleNoteEdit(
   id: string,
   revision: string,
   note: BibleNote,
-  competingToken?: string,
 ): BibleNoteEdits {
   const edit = edits[id]
   if (edit?.queued?.revision !== revision) return edits
@@ -133,38 +138,36 @@ export function confirmBibleNoteEdit(
     : deleted
   const followUp = edit.next
 
-  if (!existing.queued) {
-    // Preserve destination draft C with its original base, and move follow-up save B to the replacement.
-    const merged: BibleNoteEdit = {
-      ...existing,
-      base: followUp ? note : existing.base,
-      ...(followUp ? { queued: { id: note.id, revision: followUp.revision, values: followUp.values, session: followUp.session } } : {}),
-      syncedSession: existing.syncedSession ?? queued.session,
-    }
-    return { ...edits, [id]: deletedWithDraft, [note.id]: merged }
-  }
+  // Keep the destination draft and its base, even when a different
+  // editor submitted the replacement.
+  const destinationEdit = existing.queued || existing.competingSave ? existing
+    : { ...existing, syncedSession: existing.syncedSession ?? queued.session }
+  const destination = followUp
+    ? mergeQueuedSave(destinationEdit, { ...followUp, id: note.id, base: note })
+    : destinationEdit
+  return { ...edits, [id]: deletedWithDraft, [note.id]: destination }
+}
 
-  if (!followUp || sameBibleNoteValues((existing.next ?? existing.queued).values, followUp.values)) {
-    return { ...edits, [id]: deletedWithDraft, [note.id]: existing }
-  }
-
-  // Destination already has its own queued save: retain both submissions durably
-  // and pause syncing until the user chooses before overwriting either.
-  const merged: BibleNoteEdit = {
+// Both create and replacement acknowledgements can meet a queued save
+// from another tab. Keep the submitted values until the user chooses.
+export function mergeQueuedSave(
+  existing: BibleNoteEdit | undefined, submission: NonNullable<BibleNoteEdit['next']>,
+): BibleNoteEdit {
+  const { base, ...queued } = submission
+  if (!existing) return { base, queued }
+  const competing = existing.competingSave
+  const current = existing.next ?? existing.queued
+  if ((current && sameBibleNoteValues(current.values, submission.values)) ||
+    (competing && [competing.submission, ...(competing.additional ?? [])]
+      .some((saved) => sameBibleNoteValues(saved.values, submission.values)))) return existing
+  if (!existing.queued && !competing) return { ...existing, base, queued }
+  return {
     ...existing,
     needsAttention: true,
-    competingSave: existing.competingSave ?? {
-      token: competingToken ?? crypto.randomUUID(),
-      submission: {
-        id: note.id,
-        revision: followUp.revision,
-        values: followUp.values,
-        session: followUp.session,
-        base: note,
-      },
-    },
+    competingSave: competing
+      ? { ...competing, additional: [...(competing.additional ?? []), submission] }
+      : { token: crypto.randomUUID(), submission },
   }
-  return { ...edits, [id]: deletedWithDraft, [note.id]: merged }
 }
 
 // A retry can discover a remote change after another tab has already
@@ -175,16 +178,46 @@ export function mergeCreateConflict(existing: BibleNoteEdit | undefined, incomin
   const draft = existing.draft ? {
     draft: existing.draft, draftSession: existing.draftSession, draftBase: existing.draftBase ?? existing.base,
   } : {}
-  if (!existing.queued) return { ...incoming, ...draft }
-  const same = sameBibleNoteValues((existing.next ?? existing.queued).values, submitted.values)
-  return {
+  if (!existing.queued) {
+    // A new primary replaces the confirmed version shown during review.
+    // Invalidate the previous choice and preserve the full incoming queue.
+    return {
+      ...incoming, ...draft,
+      competingSave: existing.competingSave && { ...existing.competingSave, token: crypto.randomUUID() },
+    }
+  }
+  return mergeQueuedSave({
     ...incoming,
     ...draft,
     queued: existing.queued,
     next: existing.next,
-    competingSave: existing.competingSave ?? (same ? undefined : {
-      token: crypto.randomUUID(),
-      submission: { ...submitted, base: incoming.base },
-    }),
+    competingSave: existing.competingSave,
+  }, { ...submitted, base: incoming.base })
+}
+
+export function recordBibleNoteCreateConflict(
+  edits: BibleNoteEdits,
+  id: string,
+  revision: string,
+  server: BibleNote,
+): BibleNoteEdits {
+  const latest = edits[id]
+  if (latest?.queued?.revision !== revision) return edits
+  const existing = edits[server.id]
+  const deleted: BibleNoteEdit = { base: latest.base, originalDeleted: true, replacementId: server.id }
+  const conflictEdit: BibleNoteEdit = {
+    base: server,
+    queued: { ...latest.queued, id: server.id, attempted: true, create: true },
+    ...(latest.next ? { next: { ...latest.next, id: server.id, base: server } } : {}),
+    ...(latest.draft ? { draft: latest.draft, draftBase: server, draftSession: latest.draftSession } : {}),
+    needsAttention: true,
+    conflict: { token: crypto.randomUUID(), server },
+  }
+  return {
+    ...edits,
+    [id]: existing?.draft && latest.draft
+      ? { ...deleted, draft: latest.draft, draftBase: latest.draftBase, draftSession: latest.draftSession }
+      : deleted,
+    [server.id]: mergeCreateConflict(existing, conflictEdit),
   }
 }

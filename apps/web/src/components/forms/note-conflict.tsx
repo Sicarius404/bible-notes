@@ -12,27 +12,47 @@ export default function NoteConflict({ local, server, deletedTitle, resolving, c
   resolving?: boolean
   choose: (choice: BibleNoteConflictChoice['kind']) => void
 }) {
+  return <ConflictPanel
+    heading={server ? 'Resolve sync conflict' : deletedTitle}
+    local={local}
+    other={server}
+    resolving={resolving}
+    first={{ label: server ? 'Keep local version' : 'Save as a new note',
+      select: () => choose(server ? 'keep-local' : 'save-as-new') }}
+    second={{ label: server ? 'Keep server version' : 'Keep deletion',
+      select: () => choose(server ? 'keep-server' : 'keep-deletion') }}
+  />
+}
+
+type Action = { label: string; select: () => void }
+
+export function ConflictPanel({ heading, local, other, resolving, first, second }: {
+  heading: string
+  local: ReactNode
+  other?: ReactNode
+  resolving?: boolean
+  first: Action
+  second: Action
+}) {
   const title = useId()
   return (
     <section aria-labelledby={title}>
       <Card className="border-primary/40">
         <CardHeader>
-          <CardTitle id={title}>{server ? 'Resolve sync conflict' : deletedTitle}</CardTitle>
+          <CardTitle id={title}>{heading}</CardTitle>
           <p role="status" className="text-sm text-muted-foreground">Needs attention</p>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className={server ? 'grid gap-4 md:grid-cols-2' : undefined}>
+          <div className={other ? 'grid gap-4 md:grid-cols-2' : undefined}>
             {local}
-            {server}
+            {other}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={resolving}
-              onClick={() => choose(server ? 'keep-local' : 'save-as-new')}>
-              {server ? 'Keep local version' : 'Save as a new note'}
+            <Button type="button" variant="outline" disabled={resolving} onClick={first.select}>
+              {first.label}
             </Button>
-            <Button type="button" variant="outline" disabled={resolving}
-              onClick={() => choose(server ? 'keep-server' : 'keep-deletion')}>
-              {server ? 'Keep server version' : 'Keep deletion'}
+            <Button type="button" variant="outline" disabled={resolving} onClick={second.select}>
+              {second.label}
             </Button>
           </div>
         </CardContent>

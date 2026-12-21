@@ -3,10 +3,7 @@ import test from 'node:test'
 import type { BibleNote } from '@bible-notes/shared'
 import type { BibleNoteEdit } from './offline-bible-note-storage'
 // @ts-expect-error TS5097 - these tests are executed directly by Node.
-import { confirmBibleNoteEdit, mergeCreateConflict, resolveBibleNoteConflict, resolveCompetingBibleNoteSave } from './bible-note-conflict.ts'
-
-// @ts-expect-error TS5097 - these tests are executed directly by Node.
-import { mergeLibraryDownload } from './offline-bible-note-library.ts'
+import { confirmBibleNoteEdit, mergeCreateConflict, mergeQueuedSave, recordBibleNoteCreateConflict, resolveBibleNoteConflict, resolveCompetingBibleNoteSave } from './bible-note-conflict.ts'
 
 const original: BibleNote = {
   id: 'abc123def456ghi',
@@ -73,6 +70,101 @@ test('keeping the server version clears the queued save and keeps the newer loca
   assert.deepEqual(result?.draftBase, original)
 })
 
+test('a draft flushed from the new-note conflict editor remains attached after keeping the server version', () => {
+  const latestDraft = { ...queued.values, title: 'Typed during conflict review' }
+  const transferred = { ...edit, draft: latestDraft, draftBase: server, draftSession: 'conflict-editor' }
+  const result = resolveBibleNoteConflict(transferred, 'reviewed', { kind: 'keep-server' })
+
+  assert.deepEqual(result?.draft, latestDraft)
+  assert.deepEqual(result?.draftBase, server)
+  assert.equal(result?.queued, undefined)
+})
+
+test('a create conflict transfers its latest queued submission and draft into the edit record', () => {
+  const submitted = { ...edit, conflict: undefined, draft: undefined, queued: { ...queued, create: true } }
+  const newerDraft = { ...draft, title: 'Typed while retry was in flight' }
+  const conflicted = { ...submitted, draft: newerDraft }
+  const serverNote = { ...server, id: 'server-note-id' }
+  const result = recordBibleNoteCreateConflict({ [original.id]: conflicted }, original.id, queued.revision, serverNote)
+
+  assert.equal(result[original.id]?.replacementId, serverNote.id)
+  assert.deepEqual(result[serverNote.id]?.queued?.values, queued.values)
+  assert.deepEqual(result[serverNote.id]?.draft, newerDraft)
+  assert.deepEqual(result[serverNote.id]?.conflict?.server, serverNote)
+  assert.equal(recordBibleNoteCreateConflict(result, original.id, queued.revision, serverNote), result)
+})
+
+test('a stale Save is retained behind the existing competing save without replacing the destination draft', () => {
+  const destinationDraft = { ...queued.values, title: 'Destination draft C' }
+  const firstCompeting = {
+    id: original.id, revision: 'incoming-b', values: { ...queued.values, title: 'Incoming B' },
+    session: 'tab-b', base: original,
+  }
+  const destination: BibleNoteEdit = {
+    base: original,
+    queued: { ...queued, values: { ...queued.values, title: 'Destination queued E' } },
+    draft: destinationDraft,
+    draftBase: original,
+    draftSession: 'tab-c',
+    needsAttention: true,
+    competingSave: { token: 'review-b', submission: firstCompeting },
+  }
+  const staleValues = { ...queued.values, title: 'Stale Save F' }
+  const stale = { id: original.id, revision: 'stale-f', values: staleValues, session: 'tab-a', base: original }
+  const withStaleSave = mergeQueuedSave(destination, stale)
+  assert.deepEqual(withStaleSave.draft, destinationDraft)
+  assert.deepEqual(withStaleSave.draftBase, original)
+  assert.deepEqual(withStaleSave.competingSave?.additional?.map(({ values }) => values.title), ['Stale Save F'])
+  assert.equal(mergeQueuedSave(withStaleSave, { ...stale, revision: 'duplicate' }), withStaleSave)
+
+  const keepExisting = resolveCompetingBibleNoteSave(withStaleSave, 'review-b', { kind: 'keep-existing' })
+  assert.deepEqual(keepExisting?.queued?.values.title, 'Destination queued E')
+  assert.equal(keepExisting?.competingSave?.submission.values.title, 'Stale Save F')
+  assert.notEqual(keepExisting?.competingSave?.token, 'review-b')
+  assert.deepEqual(keepExisting?.draft, destinationDraft)
+  const keepIncoming = resolveCompetingBibleNoteSave(keepExisting, keepExisting?.competingSave?.token ?? '', {
+    kind: 'keep-incoming', revision: 'accept-f',
+  })
+  assert.equal(keepIncoming?.queued?.revision, 'accept-f')
+  assert.equal(keepIncoming?.queued?.values.title, 'Stale Save F')
+  assert.deepEqual(keepIncoming?.draft, destinationDraft)
+})
+
+test('a submission arriving after acknowledgement queues behind a competing save without a queued primary', () => {
+  const primary = {
+    id: original.id, revision: 'primary', values: { ...queued.values, title: 'Primary submission' },
+    session: 'tab-primary', base: original,
+  }
+  const acknowledged: BibleNoteEdit = {
+    base: server,
+    draft,
+    draftBase: original,
+    competingSave: { token: 'old-review', submission: primary },
+    needsAttention: true,
+  }
+  const incoming = {
+    id: original.id, revision: 'late-arrival', values: { ...queued.values, title: 'Late submission' },
+    session: 'tab-late', base: server,
+  }
+  const merged = mergeQueuedSave(acknowledged, incoming)
+  assert.equal(merged.queued, undefined)
+  assert.deepEqual(merged.draft, draft)
+  assert.deepEqual(merged.competingSave?.submission, primary)
+  assert.equal(merged.competingSave?.token, 'old-review')
+  assert.deepEqual(merged.competingSave?.additional?.[0], incoming)
+
+  const choice = resolveCompetingBibleNoteSave(merged, 'old-review', { kind: 'keep-existing' })
+  assert.equal(choice?.competingSave?.submission.revision, 'late-arrival')
+  assert.ok(choice?.competingSave?.token)
+  assert.notEqual(choice?.competingSave?.token, 'old-review')
+  assert.deepEqual(choice?.draft, draft)
+
+  const changed = mergeCreateConflict(acknowledged, { ...edit, next: incoming })
+  assert.equal(changed.next, incoming)
+  assert.notEqual(changed.competingSave?.token, 'old-review')
+  assert.equal(resolveCompetingBibleNoteSave(changed, 'old-review', { kind: 'keep-existing' }), undefined)
+})
+
 test('keeping the server version clears a duplicate autosave of the submitted values', () => {
   const result = resolveBibleNoteConflict({ ...edit, draft: queued.values }, 'reviewed', { kind: 'keep-server' })
 
@@ -121,7 +213,7 @@ test('a recovered draft without a recorded base keeps the earlier revision when 
   assert.deepEqual(confirmed[original.id]?.draftBase, original)
 })
 
-test('confirming an interrupted edit advances the next save and keeps later typing local', () => {
+test('confirming an interrupted edit advances the next queued save and preserves the local draft', () => {
   const next = { ...queued, revision: 'second', base: original, values: { ...queued.values, title: 'Second' } }
   const pending = { ...edit, conflict: undefined, needsAttention: false, next }
   const result = confirmBibleNoteEdit({ [original.id]: pending }, original.id, queued.revision, server)[original.id]
@@ -129,13 +221,6 @@ test('confirming an interrupted edit advances the next save and keeps later typi
   assert.equal(result.queued?.attempted, undefined)
   assert.equal(result.base, server)
   assert.equal(result.draft, draft)
-})
-
-test('a delayed refresh preserves newly confirmed notes while applying server deletions', () => {
-  const created = { ...server, id: 'newly-confirmed' }
-  assert.deepEqual(mergeLibraryDownload([original], [original, created], []), [created])
-  assert.deepEqual(mergeLibraryDownload([original], [server], [original]), [server])
-  assert.deepEqual(mergeLibraryDownload([original], [server], []), [server])
 })
 
 test('replacement confirmation moves a second Save B to an empty destination and replays as a no-op', () => {
@@ -216,26 +301,27 @@ test('replacement confirmation preserves both B and destination queued save E un
       draftSession: 'tab-2',
     },
   }
-  const confirmed = confirmBibleNoteEdit(pending, original.id, queued.revision, replacement, 'competing-token')
+  const confirmed = confirmBibleNoteEdit(pending, original.id, queued.revision, replacement)
   const dest = confirmed[replacement.id]
   assert.equal(confirmed[original.id]?.replacementId, replacement.id)
   assert.deepEqual(dest?.queued, saveE)
   assert.deepEqual(dest?.draft, draftC)
   assert.equal(dest?.needsAttention, true)
-  assert.equal(dest?.competingSave?.token, 'competing-token')
+  assert.ok(dest?.competingSave?.token)
   assert.deepEqual(dest?.competingSave?.submission.values, saveB.values)
   assert.equal(confirmBibleNoteEdit(confirmed, original.id, queued.revision, replacement), confirmed)
 
   // Stale choice cannot overwrite a newer token.
   assert.equal(resolveCompetingBibleNoteSave(dest, 'stale-token', { kind: 'keep-incoming', revision: 'new-b' }), undefined)
 
-  const keptExisting = resolveCompetingBibleNoteSave(dest, 'competing-token', { kind: 'keep-existing' })
+  const token = dest?.competingSave?.token ?? ''
+  const keptExisting = resolveCompetingBibleNoteSave(dest, token, { kind: 'keep-existing' })
   assert.deepEqual(keptExisting?.queued, saveE)
   assert.equal(keptExisting?.competingSave, undefined)
   assert.equal(keptExisting?.needsAttention, false)
   assert.deepEqual(keptExisting?.draft, draftC)
 
-  const keptIncoming = resolveCompetingBibleNoteSave(dest, 'competing-token', { kind: 'keep-incoming', revision: 'new-b' })
+  const keptIncoming = resolveCompetingBibleNoteSave(dest, token, { kind: 'keep-incoming', revision: 'new-b' })
   assert.deepEqual(keptIncoming?.queued?.values, saveB.values)
   assert.equal(keptIncoming?.queued?.revision, 'new-b')
   assert.equal(keptIncoming?.queued?.attempted, false)

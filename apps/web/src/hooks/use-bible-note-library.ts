@@ -6,8 +6,8 @@ import { downloadBibleNotes, getPocketBase } from '@bible-notes/pocketbase-clien
 import type { BibleNote } from '@bible-notes/shared'
 import { useAuth } from '@/components/providers/pocketbase-provider'
 import { prepareBibleNoteShell } from '@/lib/bible-note-shell'
-import { mergeLibraryDownload } from '@/lib/offline-bible-note-library'
-import { accessBibleNoteLibrary } from '@/lib/offline-bible-note-storage'
+import { libraryRecords, mergeLibraryDownload } from '@/lib/offline-bible-note-library'
+import { accessLibrarySnapshot, accessBibleNoteLibrary } from '@/lib/offline-bible-note-storage'
 import { currentLibraryDownloadAccess, subscribeLibraryDownloadConditions, useLibraryDownloadPolicy } from './use-library-download-policy'
 
 function subscribeOnline(onChange: () => void) {
@@ -65,7 +65,7 @@ export function useBibleNoteLibrary() {
     try {
       check()
       request.signal.throwIfAborted()
-      const before = await accessBibleNoteLibrary(account)
+      const before = await accessLibrarySnapshot(account)
       check()
       request.signal.throwIfAborted()
       const notes = await downloadBibleNotes({
@@ -78,7 +78,7 @@ export function useBibleNoteLibrary() {
       }
       const snapshot = await accessBibleNoteLibrary(account, (current) => {
         check()
-        return request.signal.aborted ? current : mergeLibraryDownload(before, current, notes)
+        return request.signal.aborted ? current : mergeLibraryDownload(libraryRecords(before), libraryRecords(current), notes)
       })
       request.signal.throwIfAborted()
       client.setQueryData(bibleNoteLibraryKey(account), snapshot)

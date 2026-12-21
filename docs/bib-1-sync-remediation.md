@@ -2,7 +2,7 @@
 
 **Status — Items 1–6 passed local automated checks. Installed-device verification is pending.** This plan covers the implementation since `197799f` through `d164205` and the local web fixes reviewed alongside it. The checkboxes below track work still to do.
 
-[Orbit BIB-1](https://orbit.zonit.co.za/tasks/01a1ed9c-cc50-719f-8939-ca60b63a85eb?workspace=01a1e9e8-077e-713f-b242-0776f3d08126) · [Offline library decision](adr/0001-offline-note-library.md) · [Glossary](../GLOSSARY.md) · [Release workflow](../README.md#branch-and-release-workflow)
+[Orbit BIB-1](https://orbit.zonit.co.za/tasks/01a1ed9c-cc50-719f-8939-ca60b63a85eb?workspace=01a1e9e8-077e-713f-b242-0776f3d08126) · [Offline library decision](adr/0001-offline-note-library.md) · [Glossary](../GLOSSARY.md) · [Release checks](#7-verify-the-release-candidate)
 
 ## Work order and review coverage
 
@@ -95,8 +95,13 @@ The web changes committed as `4588446` were tested locally with Node 26.15.1 bef
 - The delayed refresh test recorded six IndexedDB writes for four confirmations and one follow-up save, including marking the follow-up attempted. Retrying the lost Sermon response added no writes. The four completed downloads added four writes.
 - A normal typing burst wrote one draft after the pause. While a Small Group save was pending online, 15 keystrokes wrote 15 drafts to protect typing across an acknowledgement that remounts the editor.
 
-### Candidate checks
+### Review follow-up
 
+The follow-up on `e9aa5b8` covers typing during sync conflict review, competing queued saves from multiple tabs, confirmations during the first offline library download and bounded detail requests. The app reports the library ready only after a complete download. The navigation cache remains part of the fix because an installed PWA must reach the editor before it can display local work.
+
+The uncommitted working tree based on `e9aa5b8` passed type checks, the production web build, 59 web tests, 5 PocketBase handler tests and 34 headless Chrome scenarios against isolated local PocketBase. Lint reported 5 web warnings and 31 mobile warnings with no errors. Staging and installed-device checks remain open for the release candidate.
+
+### Candidate checks
 
 Run from the repository root. Use the [isolated PocketBase and production PWA setup](../apps/web/e2e/README.md#production-pwa-browser-tests) for the browser suite. Set the local backend URL before building. Never point automated fixtures at production.
 

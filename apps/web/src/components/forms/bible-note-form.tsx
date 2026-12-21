@@ -88,6 +88,9 @@ export default function BibleNoteForm({
   useImperativeHandle(draftControl, () => ({ flushDraft }), [flushDraft])
 
   useEffect(() => {
+    // A create can turn into a sync conflict during the debounce window.
+    // Restart the pending write with the editor that now owns the draft.
+    if (pendingDraft.current) autosave.current = setTimeout(() => { void flushDraft() }, 350)
     const unsubscribe = subscribe({
       formState: { values: true },
       callback: ({ values, name }) => {

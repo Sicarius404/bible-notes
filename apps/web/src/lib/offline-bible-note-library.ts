@@ -1,7 +1,19 @@
 import type { BibleNote, BibleNoteSearchParams } from '@bible-notes/shared'
 
-export function updateLibraryNote(notes: BibleNote[] | null, previousId: string, note: BibleNote | null) {
-  if (!notes) return null
+// Existing installations store complete libraries as arrays. Before the first
+// download, keep confirmations separate from the readiness signal.
+export type LibrarySnapshot = BibleNote[] | { partial: BibleNote[] } | null
+
+export function libraryRecords(snapshot: LibrarySnapshot) {
+  return Array.isArray(snapshot) ? snapshot : snapshot?.partial ?? []
+}
+
+export function updateLibraryNote(snapshot: LibrarySnapshot, previousId: string, note: BibleNote | null): LibrarySnapshot {
+  const notes = updateRecords(libraryRecords(snapshot), previousId, note)
+  return Array.isArray(snapshot) ? notes : { partial: notes }
+}
+
+function updateRecords(notes: BibleNote[], previousId: string, note: BibleNote | null) {
   const remaining = notes.filter((item) => item.id !== previousId || item.id === note?.id)
   if (!note) return remaining
   const current = remaining.find((item) => item.id === note.id)
