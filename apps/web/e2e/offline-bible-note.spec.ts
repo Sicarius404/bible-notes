@@ -777,8 +777,8 @@ test('a lost edit response preserves the next queued save separately from the lo
 for (const first of ['detail', 'save']) {
   test(`stalled group opens queued work before ${first} responds`, async ({ page, context }) => {
     const pb = await signIn(page)
-    await page.goto('/settings')
-    await expect(page.getByText('Small Groups available offline', { exact: true })).toBeVisible()
+    await page.getByRole('link', { name: 'Settings', exact: true }).click()
+    await expect(page.getByText('Small Groups available offline', { exact: true })).toBeVisible({ timeout: 15_000 })
     await context.setOffline(true)
     await page.goto('/small-groups/new')
     await page.getByLabel('Topic').fill('Submitted group')
@@ -947,7 +947,13 @@ for (const { destination, competing, hasDraft, stale } of [
     await release!()
     await expect(page.getByRole('link', { name: 'Open saved note' })).toBeVisible()
     if (staleTab) {
-      await staleTab.getByLabel('Title', { exact: true }).fill('Third submission')
+      // The acknowledgement presents the destination conflict in this tab and
+      // collapses the editor. Reopen it as a user would before typing.
+      await expect(staleTab.getByRole('button', { name: 'Keep incoming queued save' })).toBeVisible()
+      await staleTab.getByText('Note editor', { exact: true }).click()
+      const staleTitle = staleTab.getByLabel('Title', { exact: true })
+      await expect(staleTitle).toBeVisible()
+      await staleTitle.fill('Third submission')
       await staleTab.getByRole('button', { name: 'Save Changes' }).click()
       await expect(staleTab.getByRole('button', { name: 'Keep incoming queued save' })).toBeVisible()
       await staleTab.close()
@@ -1031,11 +1037,21 @@ test('late refresh preserves confirmations and an existing queued, next and draf
   await expect.poll(() => downloads.length).toBe(4)
   resume()
   const writes = () => page.evaluate(() => performance.getEntriesByName('collection-write').length)
-  // Four confirmations, marking the follow-up attempted, then confirming it.
-  await expect.poll(writes, { timeout: 8000 }).toBe(6)
+  // Four persistent download generations plus four confirmations, one
+  // follow-up attempt and one conflict update. The lost reply adds no write.
+  await expect.poll(writes, { timeout: 8000 }).toBe(10)
   expect(sermonAttempts).toBe(2)
   await Promise.all(downloads.map(send => send()))
-  await expect.poll(writes).toBe(10)
+  await expect.poll(writes).toBe(14)
+  const groupRecords = pb.collection('small_group_notes')
+  expect((await groupRecords.getOne(id)).topic).not.toBe('Second submission')
+  // Old queued revisions do not identify the editor session. Both versions
+  // must be reviewable rather than assuming the later Save may overwrite.
+  await page.goto(`/small-groups/${id}`)
+  await expect(page.getByRole('heading', { name: 'Resolve sync conflict' })).toBeVisible()
+  await expect(page.getByText('Second submission', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Keep local version' }).click()
+  await expect.poll(async () => (await groupRecords.getOne(id)).topic).toBe('Second submission')
   await context.setOffline(true)
   for (const area of offlineAreas) {
     const records = await pb.collection(area.collection).getFullList()
