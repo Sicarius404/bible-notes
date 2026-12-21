@@ -48,6 +48,7 @@ export default process.env.NODE_ENV === 'development'
               /^\/(?:(?:bible-notes|sermons|small-groups)(?:\/new)?|revelations|legacy-sermons|settings)?$/.test(url.pathname),
             handler: 'NetworkFirst',
             options: {
+              networkTimeoutSeconds: 2,
               cacheName: BIBLE_NOTE_SHELL_CACHE,
               // Shells are warmed by fetch and later served to document navigations.
               matchOptions: { ignoreVary: true },
@@ -60,13 +61,16 @@ export default process.env.NODE_ENV === 'development'
           {
             urlPattern: ({ request, sameOrigin, url }) => sameOrigin && request.mode === 'navigate' &&
               /^\/(?:bible-notes|sermons|small-groups|revelations|legacy-sermons)\/[a-z0-9]{15}$/.test(url.pathname),
-            handler: 'NetworkOnly',
+            handler: 'NetworkFirst',
             options: {
+              networkTimeoutSeconds: 2,
+              cacheName: BIBLE_NOTE_SHELL_CACHE,
+              matchOptions: { ignoreVary: true },
               plugins: [{
-                handlerDidError: async ({ request }) => (await caches.match(`/${new URL(request.url).pathname.split('/')[1]}/offline`, {
-                  cacheName: 'bible-note-shell',
-                  ignoreVary: true,
-                })) ?? Response.error(),
+                // Only read the shared shell. Never cache an individual note page.
+                cacheKeyWillBeUsed: async ({ request }) =>
+                  `/${new URL(request.url).pathname.split('/')[1]}/offline`,
+                cacheWillUpdate: async () => null,
               }],
             },
           },

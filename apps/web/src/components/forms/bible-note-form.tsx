@@ -31,7 +31,7 @@ type BibleNoteFormProps = {
   submit: (values: BibleNoteValues) => Promise<void | boolean>
   hasDraft: boolean
   queued: boolean
-  attempted: boolean
+  saveBlocked: boolean
   synced: boolean
   needsAttention: boolean
   storageError: boolean
@@ -45,7 +45,7 @@ type BibleNoteFormProps = {
 }
 
 export default function BibleNoteForm({
-  initialValues, saveDraft, submit, hasDraft, queued, attempted, synced,
+  initialValues, saveDraft, submit, hasDraft, queued, saveBlocked, synced,
   needsAttention, storageError, submitLabel, onClose, savedHref, draftControl, resolving, saveDraftImmediately,
   conflictActive,
 }: BibleNoteFormProps) {
@@ -88,6 +88,9 @@ export default function BibleNoteForm({
   useImperativeHandle(draftControl, () => ({ flushDraft }), [flushDraft])
 
   useEffect(() => {
+    // A create can turn into a sync conflict during the debounce window.
+    // Restart the pending write with the editor that now owns the draft.
+    if (pendingDraft.current) autosave.current = setTimeout(() => { void flushDraft() }, 350)
     const unsubscribe = subscribe({
       formState: { values: true },
       callback: ({ values, name }) => {
@@ -259,7 +262,7 @@ export default function BibleNoteForm({
           ) : (
             <Button asChild variant="outline"><Link href="/bible-notes">Cancel</Link></Button>
           )}
-          <Button type="submit" disabled={isSubmitting || attempted || unchangedSubmission}>
+          <Button type="submit" disabled={isSubmitting || saveBlocked || unchangedSubmission}>
             {submitLabel}
           </Button>
         </div>

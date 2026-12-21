@@ -6,7 +6,8 @@ import { downloadBibleNotes, getPocketBase } from '@bible-notes/pocketbase-clien
 import type { BibleNote } from '@bible-notes/shared'
 import { useAuth } from '@/components/providers/pocketbase-provider'
 import { prepareBibleNoteShell } from '@/lib/bible-note-shell'
-import { accessBibleNoteLibrary } from '@/lib/offline-bible-note-storage'
+import { libraryRecords, mergeLibraryDownload } from '@/lib/offline-bible-note-library'
+import { accessLibrarySnapshot, accessBibleNoteLibrary } from '@/lib/offline-bible-note-storage'
 import { currentLibraryDownloadAccess, subscribeLibraryDownloadConditions, useLibraryDownloadPolicy } from './use-library-download-policy'
 
 function subscribeOnline(onChange: () => void) {
@@ -64,6 +65,9 @@ export function useBibleNoteLibrary() {
     try {
       check()
       request.signal.throwIfAborted()
+      const before = await accessLibrarySnapshot(account)
+      check()
+      request.signal.throwIfAborted()
       const notes = await downloadBibleNotes({
         requestKey: null, signal: request.signal, headers: { Authorization: token },
       })
@@ -73,12 +77,10 @@ export function useBibleNoteLibrary() {
         throw new Error('The download returned notes for a different account.')
       }
       const snapshot = await accessBibleNoteLibrary(account, (current) => {
-        const existing = new Map(current?.map((note) => [note.id, note]))
-        return notes.map((note) => {
-          const local = existing.get(note.id)
-          return local && local.updated_at > note.updated_at ? local : note
-        })
+        check()
+        return request.signal.aborted ? current : mergeLibraryDownload(libraryRecords(before), libraryRecords(current), notes)
       })
+      request.signal.throwIfAborted()
       client.setQueryData(bibleNoteLibraryKey(account), snapshot)
       return true
     } catch (error) {
@@ -91,14 +93,14 @@ export function useBibleNoteLibrary() {
     }
   }
   const download = useQuery({
-    queryKey: ['bible-notes', 'download', account],
+    queryKey: ['bible-note-download', account],
     queryFn: ({ signal }) => fetchLibrary(signal, 'automatic'),
     enabled: canDownload && policy.access === 'automatic',
     refetchOnReconnect: 'always',
     refetchOnWindowFocus: true,
   })
   const manual = useQuery({
-    queryKey: ['bible-notes', 'manual-download', account],
+    queryKey: ['bible-note-manual-download', account],
     queryFn: ({ signal }) => fetchLibrary(signal, 'manual'),
     enabled: false,
     retry: false,

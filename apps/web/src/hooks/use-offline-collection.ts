@@ -1,11 +1,14 @@
 'use client'
 
-import { useCallback, useEffect, useRef } from 'react'
+import { withRequestTimeout } from '@/lib/request-timeout'
+import { useSyncQueue } from './use-sync-queue'
+import { useCallback, useEffect } from 'react'
 import { CancelledError, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getPocketBase } from '@bible-notes/pocketbase-client'
 import { ClientResponseError } from 'pocketbase'
 import { useAuth } from '@/components/providers/pocketbase-provider'
 import { prepareNoteShells } from '@/lib/bible-note-shell'
+import { mergeLibraryDownload } from '@/lib/offline-bible-note-library'
 import { accessOfflineCollection } from '@/lib/offline-bible-note-storage'
 import { createBibleNoteId } from '@/lib/offline-bible-note-sync'
 import {
@@ -72,19 +75,27 @@ export function useCollectionDownloads() {
     const results = await Promise.allSettled(collections.map(async (collection) => {
       check()
       request.signal.throwIfAborted()
+      const before = await accessOfflineCollection(account, collection)
+      check()
+      request.signal.throwIfAborted()
       const notes = await pb.collection(collection).getFullList<CollectionNote>({
         sort: 'id', requestKey: null, signal: request.signal, headers: { Authorization: token },
       })
       check()
       request.signal.throwIfAborted()
       if (notes.some((note) => note.user_id !== user?.id)) throw new Error('Unexpected note owner.')
-      const state = await accessOfflineCollection(account, collection, (current) => ({
-        ...current,
-        library: notes.map((note) => {
-          const local = current.records[note.id]
-          return local && local.updated_at > note.updated_at ? local : note
-        }),
-      }))
+      const state = await accessOfflineCollection(account, collection, (current) => {
+        check()
+        if (request.signal.aborted) return current
+        // Before the first full download, confirmations live only in records.
+        const library = mergeLibraryDownload(
+          before.library ?? Object.values(before.records),
+          current.library ?? Object.values(current.records),
+          notes,
+        )
+        return { ...current, library, records: {} }
+      })
+      request.signal.throwIfAborted()
       client.setQueryData(key(account, collection), state)
     }))
     unsubscribe()
@@ -183,7 +194,10 @@ export function useCollectionRecord<K extends NoteCollection>(collection: K, id:
   const canUseServer = online && isAuthenticated
   const remote = useQuery({
     queryKey: detailKey(account, collection, id),
-    queryFn: () => getPocketBase().collection(collection).getOne<CollectionNote<K>>(id, { requestKey: null }),
+    queryFn: ({ signal }) => withRequestTimeout(signal, 8000, (requestSignal) => getPocketBase().collection(collection).getOne<CollectionNote<K>>(id, {
+      requestKey: null, signal: requestSignal,
+    })),
+    retry: false,
     enabled: canUseServer && !!id,
   })
   const snapshot = local.data?.library?.find((note) => note.id === id)
@@ -193,9 +207,12 @@ export function useCollectionRecord<K extends NoteCollection>(collection: K, id:
   ) ?? id
   const work = local.data?.work[workKey]
   const cached = snapshot && (!remembered || snapshot.updated_at > remembered.updated_at) ? snapshot : remembered
-  const note = work?.deleted ? work.saved : (canUseServer ? remote.data : undefined) ?? cached ?? work?.draft?.base ?? work?.queued?.base
+  const fetched = canUseServer ? remote.data : undefined
+  const latest = fetched && (!cached || fetched.updated_at > cached.updated_at) ? fetched : cached
+  const note = work?.deleted ? work.saved : latest ?? work?.draft?.base ?? work?.queued?.base
   return { note: note as CollectionNote<K> | undefined, work, workKey, canUseServer,
-    loading: local.isPending || (!note && canUseServer && remote.isLoading) }
+    retry: () => remote.refetch(),
+    loading: local.isPending || (!note && !work?.draft && !work?.queued && canUseServer && remote.isFetching) }
 }
 
 type ConflictChoice = 'keep-local' | 'keep-server' | 'save-as-new' | 'keep-deletion'
@@ -207,7 +224,7 @@ export function useCollectionWork(collection: NoteCollection, id: string) {
     const createdId = action === 'create' ? createBibleNoteId() : undefined
     await change((state) => {
       const current = state.work[id] ?? {}
-      const next = { ...current }
+      const updatedWork = { ...current }
       const normalized = collectionValues(collection, values)
       if (createdId) {
         return { ...state, work: { ...state.work, [id]: {}, [createdId]: {
@@ -215,9 +232,9 @@ export function useCollectionWork(collection: NoteCollection, id: string) {
         } } }
       }
       if (action === 'draft') {
-        next.draft = { values: normalized, base }
+        updatedWork.draft = { values: normalized, base }
       } else {
-        const entry = {
+        const nextSubmission = {
           id: base?.id ?? current.queued?.id ?? createBibleNoteId(),
           values: normalized,
           base,
@@ -225,15 +242,15 @@ export function useCollectionWork(collection: NoteCollection, id: string) {
         }
         // Once a request has started it may already have committed. Confirm that
         // revision first, then send the user's newer explicit save.
-        if (current.queued?.attempted && !current.rejected) next.next = entry
+        if (current.queued?.attempted && !current.rejected) updatedWork.next = nextSubmission
         else {
-          next.queued = entry
-          next.next = undefined
-          next.rejected = false
+          updatedWork.queued = nextSubmission
+          updatedWork.next = undefined
+          updatedWork.rejected = false
         }
-        next.draft = undefined
+        updatedWork.draft = undefined
       }
-      return { ...state, work: { ...state.work, [id]: next } }
+      return { ...state, work: { ...state.work, [id]: updatedWork } }
     })
     return createdId
   }
@@ -275,68 +292,53 @@ export function useCollectionWork(collection: NoteCollection, id: string) {
 
 function useSyncCollection(collection: NoteCollection) {
   const account = useBibleNoteAccount()
-  const online = useOnline()
-  const { isAuthenticated } = useAuth()
   const { data, change } = useOfflineCollection(collection)
   const client = useQueryClient()
-  const running = useRef(false)
-  const pending = Object.values(data?.work ?? {}).some((entry) => entry.queued && !entry.conflict && !entry.rejected)
+  const pending = Object.values(data?.work ?? {}).flatMap((entry) =>
+    entry.queued && !entry.conflict && !entry.rejected ? [entry.queued.revision, entry.next?.revision] : [],
+  )
 
-  useEffect(() => {
-    if (!pending || !account || !online || !isAuthenticated) return
-    const sync = async () => {
-      if (running.current) return
-      running.current = true
+  const sync = useCallback(async () => {
+    const state = await accessOfflineCollection(account, collection)
+    const jobs = Object.entries(state.work)
+    for (const [id, entry] of jobs) {
+      if (!entry.queued || entry.conflict || entry.rejected) continue
+      if (!navigator.onLine || !hasSession(account)) break
+      const current = await change((snapshot) => {
+        const work = snapshot.work[id]
+        if (!work?.queued || work.conflict || work.rejected || work.queued.attempted) return snapshot
+        return { ...snapshot, work: { ...snapshot.work, [id]: { ...work, queued: { ...work.queued, attempted: true } } } }
+      })
+      const work = current.work[id]
+      const job = work?.queued
+      if (!job || work.conflict || work.rejected || !hasSession(account) || !navigator.onLine) continue
       try {
-        const state = await accessOfflineCollection(account, collection)
-        for (const id of Object.keys(state.work)) {
-          if (!navigator.onLine || !hasSession(account)) break
-          const current = await change((snapshot) => {
-            const work = snapshot.work[id]
-            if (!work?.queued || work.conflict || work.rejected || work.queued.attempted) return snapshot
-            return { ...snapshot, work: { ...snapshot.work, [id]: { ...work, queued: { ...work.queued, attempted: true } } } }
-          })
-          const work = current.work[id]
-          const job = work?.queued
-          if (!job || work.conflict || work.rejected || !hasSession(account) || !navigator.onLine) continue
-          try {
-            const pb = getPocketBase()
-            const saved = await pb.send<CollectionNote>(`/api/offline-notes/${collection}/${job.id}`, {
-              method: 'POST',
-              body: { base: job.base, values: job.values, revision: job.revision, copyFrom: id },
-              requestKey: null, signal: AbortSignal.timeout?.(10_000),
-            })
-            await change((snapshot) => acknowledgeCollectionSave(snapshot, id, job.revision, saved))
-            client.setQueryData<CollectionNote>(detailKey(account, collection, saved.id), (note) =>
-              note && note.updated_at > saved.updated_at ? note : saved,
-            )
-            void client.invalidateQueries({ queryKey: ['collection-list', account, collection] })
-          } catch (error) {
-            if (!(error instanceof ClientResponseError) || !error.status || [401, 408, 429].includes(error.status) ||
-              error.status >= 500) continue
-            const { code, data: payload } = error.response
-            const conflict = code === 'offline_note_changed' && payload?.note ? { server: payload.note as CollectionNote }
-              : code === 'offline_note_deleted' ? { server: null } : undefined
-            await change((snapshot) => {
-              const previous = snapshot.work[id]
-              if (previous?.queued?.revision !== job.revision) return snapshot
-              return { ...snapshot, work: { ...snapshot.work, [id]: { ...previous, conflict, rejected: !conflict } } }
-            })
-          }
-        }
-      } finally {
-        running.current = false
+        const pb = getPocketBase()
+        const saved = await pb.send<CollectionNote>(`/api/offline-notes/${collection}/${job.id}`, {
+          method: 'POST',
+          body: { base: job.base, values: job.values, revision: job.revision, copyFrom: id },
+          requestKey: null, signal: AbortSignal.timeout?.(10_000),
+        })
+        await change((snapshot) => acknowledgeCollectionSave(snapshot, id, job.revision, saved))
+        client.setQueryData<CollectionNote>(detailKey(account, collection, saved.id), (note) =>
+          note && note.updated_at > saved.updated_at ? note : saved,
+        )
+        void client.invalidateQueries({ queryKey: ['collection-list', account, collection] })
+      } catch (error) {
+        if (!(error instanceof ClientResponseError) || !error.status || [401, 408, 429].includes(error.status) ||
+          error.status >= 500) continue
+        const { code, data: payload } = error.response
+        const conflict = code === 'offline_note_changed' && payload?.note ? { server: payload.note as CollectionNote }
+          : code === 'offline_note_deleted' ? { server: null } : undefined
+        await change((snapshot) => {
+          const previous = snapshot.work[id]
+          if (previous?.queued?.revision !== job.revision) return snapshot
+          return { ...snapshot, work: { ...snapshot.work, [id]: { ...previous, conflict, rejected: !conflict } } }
+        })
       }
     }
-    const resume = () => { void sync().catch(() => { /* next connection or timer retries */ }) }
-    resume()
-    window.addEventListener('focus', resume)
-    const interval = window.setInterval(resume, 3000)
-    return () => {
-      window.removeEventListener('focus', resume)
-      window.clearInterval(interval)
-    }
-  }, [account, change, client, collection, data, isAuthenticated, online, pending])
+  }, [account, change, client, collection])
+  useSyncQueue(account, collection, pending, sync, 3000)
 }
 
 export function usePrepareOfflineCollections() {

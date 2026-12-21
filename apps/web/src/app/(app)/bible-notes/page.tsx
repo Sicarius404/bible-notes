@@ -66,7 +66,7 @@ export default function BibleNotesPage() {
   const data = (canUseServer ? remote.data ?? local : local) ?? undefined
   const listed = new Set(data?.items.map((note) => note.id))
   const localWork = Object.entries(edits ?? {}).filter(([id, edit]) =>
-    !!(edit.draft || edit.queued) && (edit.conflict?.server === null || edit.originalDeleted || !listed.has(id)),
+    !!(edit.draft || edit.queued || edit.competingSave) && (edit.conflict?.server === null || edit.originalDeleted || !listed.has(id)),
   )
   const isLoading = !data && (library.loading || (canUseServer && remote.isLoading))
 
@@ -77,6 +77,7 @@ export default function BibleNotesPage() {
     onSuccess: () => {
       setDeleteId(null)
       queryClient.invalidateQueries({ queryKey: ['bible-notes'] })
+      void queryClient.invalidateQueries({ queryKey: ['bible-note-download', account] })
     },
   })
 
@@ -138,7 +139,7 @@ export default function BibleNotesPage() {
             {localWork.map(([id, edit]) => (
               <li key={id}>
                 <Link href={`/bible-notes/${id}`} prefetch={false} className="text-primary underline">
-                  {edit.draft?.title || edit.queued?.values.title || edit.base.title}
+                  {edit.draft?.title || edit.next?.values.title || edit.queued?.values.title || edit.base.title}
                 </Link>
               </li>
             ))}

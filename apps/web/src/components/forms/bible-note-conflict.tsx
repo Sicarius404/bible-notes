@@ -2,9 +2,9 @@
 
 import type { BibleNote } from '@bible-notes/shared'
 import HtmlContent from '@/components/content/html-content'
-import NoteConflict from './note-conflict'
+import NoteConflict, { ConflictPanel } from './note-conflict'
 import type { BibleNoteValues } from '@/lib/offline-bible-note-sync'
-import type { BibleNoteConflictChoice } from '@/lib/bible-note-conflict'
+import type { BibleNoteConflictChoice, CompetingBibleNoteSaveChoice } from '@/lib/bible-note-conflict'
 
 type NoteVersion = Pick<BibleNote, 'title' | 'date' | 'content' | 'verse_refs'>
 
@@ -38,5 +38,24 @@ export default function BibleNoteConflict({
     deletedTitle="Bible Note deleted on another device"
     resolving={resolving}
     choose={choose}
+  />
+}
+
+export function CompetingBibleNoteSaves({
+  existing, existingQueued, incoming, resolving, choose,
+}: {
+  existing: NoteVersion
+  existingQueued: boolean
+  incoming: BibleNoteValues
+  resolving: boolean
+  choose: (choice: CompetingBibleNoteSaveChoice['kind']) => void
+}) {
+  return <ConflictPanel
+    heading={existingQueued ? 'Choose which queued save to keep' : 'Review incoming queued save'}
+    local={<Version heading={existingQueued ? 'Existing queued save' : 'Confirmed version'} note={existing} />}
+    other={<Version heading="Incoming queued save" note={incoming} />}
+    resolving={resolving}
+    first={{ label: existingQueued ? 'Keep existing queued save' : 'Keep confirmed version', select: () => choose('keep-existing') }}
+    second={{ label: 'Keep incoming queued save', select: () => choose('keep-incoming') }}
   />
 }
