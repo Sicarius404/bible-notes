@@ -1,14 +1,12 @@
 #!/bin/sh
 set -e
 
-# Replicate the muchobien/pocketbase entrypoint behavior:
-# 1. Auto-create superuser if credentials are provided
-# 2. Run pocketbase serve with all standard dirs + migrations dir
+# Preserve the container's existing data, public, hook and migration paths.
 
 if [ -n "$PB_ADMIN_EMAIL" ] && [ -n "$PB_ADMIN_PASSWORD" ]; then
   echo "Ensuring superuser exists..."
   pocketbase superuser upsert "$PB_ADMIN_EMAIL" "$PB_ADMIN_PASSWORD" \
-    --dir=/pb_data 2>/dev/null || true
+    --dir=/pb_data --migrationsDir=/pb_migrations
 fi
 
 exec pocketbase serve \

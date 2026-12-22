@@ -1,5 +1,6 @@
 #!/bin/bash
-set -uo pipefail
+set -euo pipefail
+cd "$(dirname -- "$0")/.."
 
 # Bible Notes App - Development Setup Script
 # Run this once after cloning the repository
@@ -28,59 +29,45 @@ pnpm --filter @bible-notes/pocketbase-client build
 echo ""
 echo "🗄️  Setting up PocketBase..."
 PB_DIR="server"
-PB_VERSION="0.37.2"
+PB_VERSION=$("$PB_DIR/download-pocketbase.sh" --version)
+PB_LISTEN="127.0.0.1:8090"
 
-# Download PocketBase if not present
-if [ ! -f "$PB_DIR/pocketbase" ]; then
-  echo "  Downloading PocketBase v$PB_VERSION..."
-  OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-  ARCH=$(uname -m)
-  if [ "$ARCH" = "x86_64" ]; then
-    ARCH="amd64"
-  elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
-    ARCH="arm64"
-  fi
-
-  DOWNLOAD_URL="https://github.com/pocketbase/pocketbase/releases/download/v${PB_VERSION}/pocketbase_${PB_VERSION}_${OS}_${ARCH}.zip"
-  TMP_ZIP=$(mktemp)
-  curl -sL "$DOWNLOAD_URL" -o "$TMP_ZIP"
-  unzip -o "$TMP_ZIP" -d "$PB_DIR"
-  rm "$TMP_ZIP"
-  chmod +x "$PB_DIR/pocketbase"
-  echo "  ✅ PocketBase downloaded"
+if [[ -x "$PB_DIR/pocketbase" ]] &&
+   [[ "$("$PB_DIR/pocketbase" --version)" == *"version $PB_VERSION" ]]; then
+  echo "  ✅ PocketBase $PB_VERSION already installed"
+elif [[ -f "$PB_DIR/pb_data/data.db" ]]; then
+  echo "  ❌ Existing PocketBase data needs a backup and upgrade rehearsal first." >&2
+  echo "     See docs/pocketbase-upgrade-0.43.md, then re-run setup." >&2
+  exit 1
 else
-  echo "  ✅ PocketBase already exists"
+  echo "  Downloading and verifying PocketBase $PB_VERSION..."
+  "$PB_DIR/download-pocketbase.sh" "$PB_DIR"
 fi
 
 echo ""
 echo "🚀 Starting PocketBase..."
-# Stop any existing PocketBase process
-pkill -f "pocketbase serve" 2>/dev/null || true
-sleep 1
-
-cd "$PB_DIR" && ./pocketbase serve --http=0.0.0.0:8090 >/dev/null 2>&1 &
-PB_PID=$!
-cd -
-sleep 2
-
-# Verify PocketBase started
-if kill -0 "$PB_PID" 2>/dev/null; then
-  echo "  ✅ PocketBase running on http://localhost:8090 (PID: $PB_PID)"
-  echo "  📋 Admin UI: http://localhost:8090/_/"
-else
-  echo "  ❌ PocketBase failed to start. Check the logs."
+if curl --fail --silent --max-time 2 "http://$PB_LISTEN/api/health" >/dev/null; then
+  echo "  ❌ PocketBase is already listening on $PB_LISTEN. Stop only your local development instance before running setup." >&2
   exit 1
 fi
-
-echo ""
-echo "⏳ Waiting for PocketBase to be ready..."
-for i in $(seq 1 10); do
-  if curl -s http://localhost:8090/api/health >/dev/null 2>&1; then
-    echo "  ✅ PocketBase is ready"
+"$PB_DIR/pocketbase" serve --http="$PB_LISTEN" --dir="$PB_DIR/pb_data" \
+  --hooksDir="$PB_DIR/hooks" --migrationsDir="$PB_DIR/pb_migrations" \
+  --publicDir="$PB_DIR/pb_public" >"$PB_DIR/pocketbase.log" 2>&1 &
+PB_PID=$!
+for _ in $(seq 1 20); do
+  if ! kill -0 "$PB_PID" 2>/dev/null; then break; fi
+  if curl --fail --silent --max-time 2 "http://$PB_LISTEN/api/health" >/dev/null; then
+    echo "  ✅ PocketBase running on http://$PB_LISTEN (PID: $PB_PID)"
     break
   fi
   sleep 1
 done
+if ! kill -0 "$PB_PID" 2>/dev/null ||
+   ! curl --fail --silent --max-time 2 "http://$PB_LISTEN/api/health" >/dev/null; then
+  kill "$PB_PID" 2>/dev/null || true
+  echo "  ❌ PocketBase failed to start. Check $PB_DIR/pocketbase.log." >&2
+  exit 1
+fi
 
 echo ""
 echo "📝 Creating .env file if it doesn't exist..."

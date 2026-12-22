@@ -1,0 +1,10 @@
+# Ship source, never a local developer's PocketBase database or backend binary.
+**
+!Dockerfile.pocketbase
+!LICENSE.md
+!download-pocketbase.sh
+!entrypoint.sh
+!hooks/
+!hooks/*.js
+!pb_migrations/
+!pb_migrations/*.js

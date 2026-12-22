@@ -67,3 +67,7 @@ pnpm build
 ```
 
 Copy `.env.example` to the appropriate local environment file before starting the apps.
+
+PocketBase is pinned to 0.43.3. For an existing database, follow the
+[upgrade and rollback runbook](docs/pocketbase-upgrade-0.43.md) before starting
+the new binary against it.

@@ -1,6 +1,6 @@
 # PocketBase backup and offline restore
 
-These helpers require a Unix-like host and Python 3.9 or later. The backend image pins PocketBase 0.37.2. Production Compose requires a unique `PB_ADMIN_PASSWORD` in Coolify; it will not start with a password from the repository. If an older default may have been used, rotate the credential using your normal secret-management process. Do not put passwords in a command line or commit them.
+These helpers require a Unix-like host and Python 3.9 or later. The backend image pins PocketBase 0.43.3. See the [upgrade and rollback runbook](pocketbase-upgrade-0.43.md) before replacing an older server. Production Compose requires a unique `PB_ADMIN_PASSWORD` in Coolify; it will not start with a password from the repository. If an older default may have been used, rotate the credential using your normal secret-management process. Do not put passwords in a command line or commit them.
 
 ## Back up
 
@@ -10,7 +10,7 @@ With PocketBase running, provide `POCKETBASE_URL` and explicit `POCKETBASE_ADMIN
 ./scripts/backup.sh --output-dir /path/to/protected/backups
 ```
 
-PocketBase makes a transactional snapshot through its [backup API](https://pocketbase.io/docs/api-backups/). The script obtains a file token, downloads the named archive, checks ZIP integrity, SQLite database integrity and the PocketBase catalog, and publishes it only after validation. It does not start/stop PocketBase, copy a live database, or prune archives. Plan separate retention for local copies and PocketBase server-side copies; API creation retains a copy on the server. Restrict access to backup files and keep a verified copy off-host. Optional remotely stored uploaded files are not included unless separately backed up. A successful ZIP check is not a restore rehearsal.
+PocketBase makes a native snapshot through its [backup API](https://pocketbase.io/docs/api-backups/). The script obtains a file token, downloads the named archive, checks ZIP integrity, SQLite database integrity and the PocketBase catalog, and publishes it only after validation. It does not start/stop PocketBase, copy a live database, or prune archives. Plan separate retention for local copies and PocketBase server-side copies; API creation retains a copy on the server. Restrict access to backup files and keep a verified copy off-host. Optional remotely stored uploaded files are not included unless separately backed up. A successful ZIP check is not a restore rehearsal.
 
 ## Rehearse or recover
 
