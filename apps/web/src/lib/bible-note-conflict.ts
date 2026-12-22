@@ -1,5 +1,5 @@
 import type { BibleNote } from '@bible-notes/shared'
-import type { BibleNoteEdit, BibleNoteEdits } from './offline-bible-note-storage'
+import type { BibleNoteCreation, BibleNoteEdit, BibleNoteEdits } from './offline-bible-note-storage'
 import type { BibleNoteValues } from './offline-bible-note-sync'
 
 export type BibleNoteConflictChoice =
@@ -15,6 +15,47 @@ export type CompetingBibleNoteSaveChoice =
 export function sameBibleNoteValues(first: BibleNoteValues, second: BibleNoteValues) {
   return first.title === second.title && first.date === second.date && first.content === second.content &&
     first.verseInput === second.verseInput && JSON.stringify(first.verse_refs) === JSON.stringify(second.verse_refs)
+}
+
+// This captures what the visible Save button is committing. A background
+// acknowledgement can turn Save Note into Save as New before a stale click
+// reaches IndexedDB; that click must not publish a second ID.
+export function bibleCreationSaveState(creation: BibleNoteCreation) {
+  return JSON.stringify([creation.syncedId, creation.conflictId, creation.queued?.revision, creation.next?.revision])
+}
+
+export function bibleCreationSaveNeedsReview(reviewedState: string | undefined, current: BibleNoteCreation) {
+  return reviewedState !== undefined && reviewedState !== bibleCreationSaveState(current)
+}
+
+// Claim the draft snapshot this editor opened. An already-open editor with
+// a stale snapshot must write an independent local recovery copy.
+export function bibleCreationWriteKey(creationId: string, writer: string,
+  reviewedEpoch: string | undefined, current: BibleNoteCreation) {
+  return creationId !== writer && current.writer !== writer && current.writerEpoch !== reviewedEpoch
+    ? writer : creationId
+}
+
+export function preserveBibleEditorDraft(edit: BibleNoteEdit, session: string, base: BibleNote,
+  baseline: BibleNoteValues | undefined, values?: BibleNoteValues): BibleNoteEdit {
+  const otherDrafts = { ...edit.otherDrafts }
+  const restored = Object.entries(otherDrafts).find(([, draft]) =>
+    baseline && sameBibleNoteValues(draft.values, baseline))
+  const ownsPrimary = !!edit.draft && (edit.draftSession === session ||
+    (!!baseline && sameBibleNoteValues(edit.draft, baseline)))
+
+  delete otherDrafts[session]
+  if (restored) delete otherDrafts[restored[0]]
+  if (values && edit.draft && !ownsPrimary) {
+    // Two editors can have unsent text even if neither submitted a save.
+    // Keep a separately recoverable copy rather than replacing the other tab.
+    otherDrafts[session] = { values, base }
+    return { ...edit, otherDrafts }
+  }
+  const variants = Object.keys(otherDrafts).length ? otherDrafts : undefined
+  if (values) return { ...edit, draft: values, draftBase: base, draftSession: session, otherDrafts: variants }
+  if (ownsPrimary) return { ...edit, draft: undefined, draftBase: undefined, draftSession: undefined, otherDrafts: variants }
+  return { ...edit, otherDrafts: variants }
 }
 
 export function resolveCompetingBibleNoteSave(
@@ -67,10 +108,21 @@ export function resolveBibleNoteConflict(
   const queued = edit.next ?? edit.queued
   const remaining = { ...edit, next: undefined, queued: undefined, conflict: undefined, needsAttention: !!edit.competingSave }
   if (remaining.draft) remaining.draftBase ??= edit.base
-  if (remaining.draft && sameBibleNoteValues(remaining.draft, queued.values)) {
+  const serverValues = conflict.server && {
+    ...conflict.server, date: conflict.server.date.slice(0, 10), verseInput: '',
+  }
+  // A form event can duplicate either already represented version as a
+  // draft. Keep only genuinely different unsubmitted text after choosing.
+  const isRepresented = (values: BibleNoteValues) => sameBibleNoteValues(values, queued.values) ||
+    (choice.kind === 'keep-server' && !!serverValues && sameBibleNoteValues(values, serverValues))
+  if (remaining.draft && isRepresented(remaining.draft)) {
     remaining.draft = undefined
     remaining.draftBase = undefined
     remaining.draftSession = undefined
+  }
+  if (remaining.otherDrafts) {
+    const drafts = Object.fromEntries(Object.entries(remaining.otherDrafts).filter(([, item]) => !isRepresented(item.values)))
+    remaining.otherDrafts = Object.keys(drafts).length ? drafts : undefined
   }
   if (conflict.server) {
     if (choice.kind === 'keep-server') return { ...remaining, base: conflict.server }
@@ -84,11 +136,17 @@ export function resolveBibleNoteConflict(
     return
   }
 
-  if (choice.kind === 'keep-deletion') return { ...remaining, originalDeleted: true }
+  if (choice.kind === 'keep-deletion') {
+    const unavailable = { ...remaining, originalDeleted: !conflict.missing, originalMissing: conflict.missing }
+    return conflict.missing
+      ? preserveBibleEditorDraft(unavailable, `unavailable-${queued.revision}`, edit.base, undefined, queued.values)
+      : unavailable
+  }
   if (choice.kind === 'save-as-new') {
     return {
       ...remaining,
-      originalDeleted: true,
+      originalDeleted: !conflict.missing,
+      originalMissing: conflict.missing,
       queued: { ...queued, id: choice.id, revision: choice.revision, attempted: false, create: true },
     }
   }
@@ -112,6 +170,7 @@ export function confirmBibleNoteEdit(
     draft,
     draftBase: draft ? (queued.create || sameEditorAndBase ? note : draftBase ?? edit.base) : undefined,
     draftSession,
+    otherDrafts: edit.otherDrafts,
     syncedSession: queued.session,
     competingSave: edit.competingSave && { ...edit.competingSave, token: crypto.randomUUID() },
     needsAttention: !!edit.competingSave,
@@ -120,7 +179,7 @@ export function confirmBibleNoteEdit(
     const { revision: nextRevision, values, session, base } = edit.next
     confirmed.queued = { id: note.id, revision: nextRevision, values, session }
     // Never silently rebase another editor's stale submission.
-    if (!queued.create && (base.id !== edit.base.id || base.updated_at !== edit.base.updated_at)) {
+    if (!queued.create && (session !== queued.session || base.id !== edit.base.id || base.updated_at !== edit.base.updated_at)) {
       confirmed.base = base
     }
   }
@@ -128,8 +187,8 @@ export function confirmBibleNoteEdit(
 
   // Another tab can already have started work on the replacement note.
   const existing = edits[note.id]
-  const deleted: BibleNoteEdit = { base: edit.base, originalDeleted: true, replacementId: note.id }
-  if (!existing?.draft && !existing?.queued && !existing?.competingSave) {
+  const deleted: BibleNoteEdit = { base: edit.base, originalDeleted: !edit.originalMissing, originalMissing: edit.originalMissing, replacementId: note.id, otherDrafts: edit.otherDrafts }
+  if (!existing?.draft && !existing?.queued && !existing?.competingSave && !Object.keys(existing?.otherDrafts ?? {}).length) {
     return { ...edits, [id]: deleted, [note.id]: confirmed }
   }
 
@@ -178,17 +237,19 @@ export function mergeCreateConflict(existing: BibleNoteEdit | undefined, incomin
   const draft = existing.draft ? {
     draft: existing.draft, draftSession: existing.draftSession, draftBase: existing.draftBase ?? existing.base,
   } : {}
+  const otherDrafts = { ...incoming.otherDrafts, ...existing.otherDrafts }
   if (!existing.queued) {
     // A new primary replaces the confirmed version shown during review.
     // Invalidate the previous choice and preserve the full incoming queue.
     return {
-      ...incoming, ...draft,
+      ...incoming, ...draft, otherDrafts,
       competingSave: existing.competingSave && { ...existing.competingSave, token: crypto.randomUUID() },
     }
   }
   return mergeQueuedSave({
     ...incoming,
     ...draft,
+    otherDrafts,
     queued: existing.queued,
     next: existing.next,
     competingSave: existing.competingSave,
@@ -204,12 +265,14 @@ export function recordBibleNoteCreateConflict(
   const latest = edits[id]
   if (latest?.queued?.revision !== revision) return edits
   const existing = edits[server.id]
-  const deleted: BibleNoteEdit = { base: latest.base, originalDeleted: true, replacementId: server.id }
+  const deleted: BibleNoteEdit = { base: latest.base, originalDeleted: !latest.originalMissing,
+    originalMissing: latest.originalMissing, replacementId: server.id }
   const conflictEdit: BibleNoteEdit = {
     base: server,
     queued: { ...latest.queued, id: server.id, attempted: true, create: true },
     ...(latest.next ? { next: { ...latest.next, id: server.id, base: server } } : {}),
     ...(latest.draft ? { draft: latest.draft, draftBase: server, draftSession: latest.draftSession } : {}),
+    otherDrafts: latest.otherDrafts,
     needsAttention: true,
     conflict: { token: crypto.randomUUID(), server },
   }

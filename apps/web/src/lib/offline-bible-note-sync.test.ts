@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ClientResponseError } from 'pocketbase'
 // @ts-expect-error TS5097 - these tests are executed directly by Node.
-import { syncBibleNoteCreate, type BibleNoteSubmission } from './offline-bible-note-sync.ts'
+import { bibleNoteCreateTransport, syncBibleNoteCreate, type BibleNoteSubmission } from './offline-bible-note-sync.ts'
 
 const submission: BibleNoteSubmission = {
   id: 'abc123def456ghi',
@@ -16,127 +16,63 @@ const submission: BibleNoteSubmission = {
   },
 }
 
-type Transport = Parameters<typeof syncBibleNoteCreate>[1]
-type Note = Awaited<ReturnType<Transport['get']>>
+const { verseInput: _draftOnlyText, ...expectedValues } = submission.values
+const note = { ...expectedValues, id: submission.id, date: '2026-11-26 00:00:00.000Z' }
 
-test('retrying a create whose response was lost confirms the original note', async () => {
-  const notes = new Map<string, Note>()
-  const server: Transport = {
-    async create(note) {
-      if (notes.has(note.id)) {
-        throw new ClientResponseError({
-          status: 400,
-          response: { data: { id: { code: 'validation_not_unique' } } },
-        })
-      }
-      notes.set(note.id, { ...note, date: '2026-11-26 00:00:00.000Z' })
-      throw new ClientResponseError({ status: 0 })
-    },
-    async get(id) {
-      const note = notes.get(id)
-      if (!note) throw new ClientResponseError({ status: 404 })
-      return note
-    },
-  }
-
-  assert.deepEqual(await syncBibleNoteCreate(submission, server), { status: 'waiting' })
-  const confirmed = await syncBibleNoteCreate(submission, server)
-  assert.equal(confirmed.status, 'synced')
-  if (confirmed.status === 'synced') {
-    assert.equal(confirmed.note.content, '<p>Peter walks toward Jesus.</p>')
-  }
-  assert.equal(notes.size, 1)
-  assert.equal(notes.get(submission.id)?.content, '<p>Peter walks toward Jesus.</p>')
-})
-
-test('returns the fetched server record when PocketBase has different note values', async () => {
-  const changed = {
-    id: submission.id,
-    title: 'Edited on another device',
-    date: '2026-11-26 00:00:00.000Z',
-    verse_refs: ['Matthew 14:29'],
-    content: '<p>Server version.</p>',
-  }
-  const server: Transport = {
-    async create() {
-      throw new ClientResponseError({
-        status: 400,
-        response: { data: { id: { code: 'validation_not_unique' } } },
+test('guarded create sends the stable id, revision and submitted values', async () => {
+  let calls = 0
+  const transport = bibleNoteCreateTransport<typeof note>({
+    async send<T>(path: string, options: unknown) {
+      calls++
+      assert.equal(path, `/api/bible-notes/${submission.id}/offline-create`)
+      assert.deepEqual(options, {
+        method: 'POST', requestKey: null,
+        body: { revision: submission.revision, values: expectedValues },
       })
+      if (calls === 1) throw new ClientResponseError({ status: 0 })
+      return note as T
     },
-    async get() {
-      return changed
-    },
-  }
-
-  assert.deepEqual(await syncBibleNoteCreate(submission, server), { status: 'conflict', server: changed })
-})
-
-test('returns the created note as a conflict when create returns different note values', async () => {
-  const mismatched = { ...submission.values, title: '' }
-  const server: Transport = {
-    async create(note) {
-      return { ...note, title: '' }
-    },
-    async get() {
-      throw new ClientResponseError({ status: 404 })
-    },
-  }
-
-  const result = await syncBibleNoteCreate(submission, server)
-  assert.equal(result.status, 'conflict')
-  if (result.status === 'conflict') {
-    assert.equal(result.server.title, mismatched.title)
-  }
-})
-
-test('reports deletion only when duplicate create is followed by 404', async () => {
-  const duplicate: Transport = {
-    async create() {
-      throw new ClientResponseError({
-        status: 400,
-        response: { data: { id: { code: 'validation_not_unique' } } },
-      })
-    },
-    async get() {
-      throw new ClientResponseError({ status: 404 })
-    },
-  }
-  assert.deepEqual(await syncBibleNoteCreate(submission, duplicate), { status: 'deleted' })
-
-  for (const status of [0, 401, 408, 429, 500, 503]) {
-    const transient: Transport = {
-      async create() {
-        throw new ClientResponseError({
-          status: 400,
-          response: { data: { id: { code: 'validation_not_unique' } } },
-        })
-      },
-      async get() {
-        throw new ClientResponseError({ status })
-      },
-    }
-    assert.deepEqual(await syncBibleNoteCreate(submission, transient), { status: 'waiting' })
-  }
-
-  const forbidden: Transport = {
-    async create() {
-      throw new ClientResponseError({
-        status: 400,
-        response: { data: { id: { code: 'validation_not_unique' } } },
-      })
-    },
-    async get() {
-      throw new ClientResponseError({ status: 403 })
-    },
-  }
-  assert.deepEqual(await syncBibleNoteCreate(submission, forbidden), { status: 'needsAttention' })
-})
-
-test('a transport timeout with no HTTP status stays queued', async () => {
-  const transport: Transport = {
-    async create() { throw new DOMException('Request timed out', 'TimeoutError') },
-    async get() { throw new Error('Unexpected read') },
-  }
+  })
   assert.deepEqual(await syncBibleNoteCreate(submission, transport), { status: 'waiting' })
+  assert.deepEqual(await syncBibleNoteCreate(submission, transport), { status: 'synced', note })
+  assert.equal(calls, 2)
+})
+
+test('review a changed note, but accept identical contents created by an older client', async () => {
+  const changed = { ...note, title: 'New remote title' }
+  for (const server of [changed, note]) {
+    const result = await syncBibleNoteCreate(submission, {
+      async create() {
+        throw new ClientResponseError({ status: 409, response: { code: 'bible_note_changed', data: { note: server } } })
+      },
+    })
+    assert.deepEqual(result, server === note ? { status: 'synced', note } : { status: 'conflict', server })
+  }
+})
+
+test('only the owned receipt response denotes deletion, not a bare 404 or expired session', async () => {
+  for (const [status, code, expected] of [
+    [404, 'bible_note_deleted', 'deleted'],
+    [404, undefined, 'waiting'],
+    [401, undefined, 'waiting'],
+    [408, undefined, 'waiting'],
+    [429, undefined, 'waiting'],
+    [500, undefined, 'waiting'],
+    [400, undefined, 'rejected'],
+    [409, undefined, 'needsAttention'],
+  ] as const) {
+    const result = await syncBibleNoteCreate(submission, {
+      async create() { throw new ClientResponseError({ status, response: code ? { code } : {} }) },
+    })
+    assert.deepEqual(result, { status: expected })
+  }
+})
+
+test('neither a malformed response nor a different record can confirm the submission', async () => {
+  for (const server of [{ ...note, id: 'anothernoteid12' }, { ...note, date: undefined }]) {
+    const result = await syncBibleNoteCreate(submission, {
+      async create() { return server as typeof note },
+    })
+    assert.deepEqual(result, { status: 'needsAttention' })
+  }
 })

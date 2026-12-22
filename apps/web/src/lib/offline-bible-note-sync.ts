@@ -1,4 +1,5 @@
 import { ClientResponseError } from 'pocketbase'
+import type PocketBase from 'pocketbase'
 
 export type BibleNoteValues = {
   title: string
@@ -20,12 +21,13 @@ export function createBibleNoteId() {
 }
 
 type NotePayload = Omit<BibleNoteValues, 'verseInput'>
-type CreateTransport<T extends NotePayload = NotePayload> = {
-  create: (note: NotePayload & { id: string }) => Promise<T>
-  get: (id: string) => Promise<T>
+type CreatedNote = NotePayload & { id: string }
+type CreateRequest = { id: string; revision: string; values: NotePayload }
+type CreateTransport<T extends CreatedNote = CreatedNote> = {
+  create: (submission: CreateRequest) => Promise<T>
 }
 
-export type CreateSyncResult<T extends NotePayload = NotePayload> =
+export type CreateSyncResult<T extends CreatedNote = CreatedNote> =
   | { status: 'synced'; note: T }
   | { status: 'waiting' }
   | { status: 'rejected' }
@@ -33,48 +35,53 @@ export type CreateSyncResult<T extends NotePayload = NotePayload> =
   | { status: 'deleted' }
   | { status: 'needsAttention' }
 
-function statusOf(error: unknown): number | undefined {
-  return error instanceof ClientResponseError ? error.status : undefined
+export function bibleNoteCreateTransport<T extends CreatedNote>(pb: Pick<PocketBase, 'send'>): CreateTransport<T> {
+  return {
+    create: ({ id, revision, values }) => pb.send<T>(`/api/bible-notes/${encodeURIComponent(id)}/offline-create`, {
+      method: 'POST',
+      requestKey: null,
+      body: { revision, values },
+    }),
+  }
 }
 
-function isRetryable(status: number | undefined): boolean {
-  return status === undefined || status === 0 || status === 401 || status === 408 || status === 429 || (status ?? 0) >= 500
+function isNote<T extends CreatedNote>(note: unknown, id: string): note is T {
+  if (!note || typeof note !== 'object') return false
+  const record = note as Partial<CreatedNote>
+  return record.id === id && typeof record.title === 'string' && typeof record.date === 'string' &&
+    typeof record.content === 'string' && Array.isArray(record.verse_refs) &&
+    record.verse_refs.every(ref => typeof ref === 'string')
 }
 
-export async function syncBibleNoteCreate<T extends NotePayload>(
+export async function syncBibleNoteCreate<T extends CreatedNote>(
   submission: BibleNoteSubmission,
   transport: CreateTransport<T>,
 ): Promise<CreateSyncResult<T>> {
-  const { id, values: { title, date, verse_refs, content } } = submission
-  const matchesSubmission = (note: NotePayload) =>
+  const { id, revision, values: { title, date, verse_refs, content } } = submission
+  const matchesSubmission = (note: CreatedNote) =>
     note.title === title &&
-    note.date.slice(0, 10) === date &&
+    note.date.slice(0, 10) === date.slice(0, 10) &&
     note.content === content &&
     JSON.stringify(note.verse_refs) === JSON.stringify(verse_refs)
 
   try {
-    const note = await transport.create({ id, title, date, verse_refs, content })
+    const note = await transport.create({ id, revision, values: { title, date, verse_refs, content } })
+    if (!isNote<T>(note, id)) return { status: 'needsAttention' }
     return matchesSubmission(note) ? { status: 'synced', note } : { status: 'conflict', server: note }
   } catch (error) {
-    const status = statusOf(error)
-    if (isRetryable(status)) return { status: 'waiting' }
-    const duplicateId = error instanceof ClientResponseError &&
-      error.response.data?.id?.code === 'validation_not_unique'
-    if (!duplicateId && status !== 409) {
-      return { status: status === 400 ? 'rejected' : 'needsAttention' }
+    const status = error instanceof ClientResponseError ? error.status : undefined
+    const response = error instanceof ClientResponseError ? error.response : undefined
+    if (status === 404 && response?.code === 'bible_note_deleted') return { status: 'deleted' }
+    if (status === 409 && response?.code === 'bible_note_changed' && isNote<T>(response.data?.note, id)) {
+      const server = response.data.note as T
+      // Older client versions did not attach a submission revision to creates.
+      // If the contents match exactly, no reconciliation is needed.
+      return matchesSubmission(server) ? { status: 'synced', note: server } : { status: 'conflict', server }
     }
-  }
-
-  // A previous attempt may have committed even though its response was lost.
-  // Only clear the queue if PocketBase has the version that was submitted.
-  try {
-    const note = await transport.get(id)
-    return matchesSubmission(note) ? { status: 'synced', note } : { status: 'conflict', server: note }
-  } catch (error) {
-    const status = statusOf(error)
-    if (isRetryable(status)) return { status: 'waiting' }
-    // Deletion is only established when PocketBase confirms the duplicate ID is gone.
-    if (status === 404) return { status: 'deleted' }
-    return { status: 'needsAttention' }
+    // An older backend may not have the guarded endpoint yet. Never fall
+    // back to a raw create: it cannot prove that the ID wasn't deleted.
+    if (status === undefined || status === 0 || status === 401 || status === 404 ||
+        status === 408 || status === 429 || status >= 500) return { status: 'waiting' }
+    return { status: status === 400 ? 'rejected' : 'needsAttention' }
   }
 }

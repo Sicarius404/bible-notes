@@ -1,6 +1,8 @@
 services:
   pocketbase:
-    image: ghcr.io/muchobien/pocketbase:0.37.2
+    build:
+      context: ./server
+      dockerfile: Dockerfile.pocketbase
     container_name: bible-notes-pb
     ports:
       - "8090:8090"

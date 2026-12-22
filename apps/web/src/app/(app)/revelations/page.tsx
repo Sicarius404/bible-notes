@@ -259,9 +259,10 @@ function QuickJotInput({ editor }: { editor: ReturnType<typeof useCollectionWork
     <form className="flex gap-3" onSubmit={(event) => {
       event.preventDefault()
       if (!content.trim()) return
+      const submitted = content
       setSaving(true)
-      void persist(values(content.trim()), null, 'create').then(
-        () => { setError(false); setContent('') }, () => setError(true),
+      void persist(values(submitted), null, 'create').then(
+        () => { setError(false); setContent((current) => current === submitted ? '' : current) }, () => setError(true),
       ).finally(() => setSaving(false))
     }}>
       <Input placeholder="Jot down a revelation..." aria-label="Jot down a revelation" value={content}

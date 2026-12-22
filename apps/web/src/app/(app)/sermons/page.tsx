@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from '@/components/navigation/offline-link'
 import CollectionRecovery from '@/components/forms/collection-recovery'
+import { removeCollectionRecord } from '@/lib/offline-collections'
 import { useCollectionList } from '@/hooks/use-offline-collection'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
@@ -57,18 +58,14 @@ export default function SermonsPage() {
     campus: campus || undefined, service_type: serviceType || undefined,
     date_from: dateFrom || undefined, date_to: dateTo || undefined, page, per_page: 10,
   }
-  const { data, recovery, isLoading, status, canUseServer, local } = useCollectionList('sermons', filters, () => listSermons(filters))
+  const { data, recovery, isLoading, status, canUseServer, local, syncNow, syncing, syncFailed, syncNeedsReview, syncWaitingWifi, isError, retry } = useCollectionList('sermons', filters, () => listSermons(filters))
 
   const queryClient = useQueryClient()
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteSermon(id),
     onSuccess: async (_, id) => {
-      await local.change((state) => {
-        const records = { ...state.records }
-        delete records[id]
-        return { ...state, records, library: state.library?.filter((note) => note.id !== id) ?? null }
-      })
+      await local.change((state) => removeCollectionRecord(state, id))
       setDeleteId(null)
       void queryClient.invalidateQueries({ queryKey: ['collection-list'] })
     },
@@ -115,7 +112,20 @@ export default function SermonsPage() {
 
   return (
     <div className="space-y-6">
-      <p role="status" className="text-sm text-muted-foreground">{status}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="status" className="text-sm text-muted-foreground">
+          <p>{syncing ? 'Syncing sermons…' : syncFailed ? 'Couldn’t finish syncing. Your sermons remain on this device.'
+            : !canUseServer ? 'Offline. New sermons save on this device.'
+              : syncNeedsReview ? 'Some sermons need review before they can sync.'
+                : syncWaitingWifi ? 'Saved changes checked. Downloads resume on Wi-Fi.' : status}</p>
+          {local.data?.lastDownloadAt && <p>Last checked online: {format(new Date(local.data.lastDownloadAt), 'MMM d, HH:mm')}</p>}
+        </div>
+        <Button variant="outline" disabled={!canUseServer || syncing}
+          onClick={() => { void syncNow() }}>{syncing ? 'Syncing…' : 'Sync'}</Button>
+      </div>
+      {isError && <p role="alert" className="text-sm">Couldn’t load sermons.{' '}
+        <Button variant="outline" size="sm" onClick={() => { void retry() }}>Retry</Button>
+      </p>}
       <CollectionRecovery collection="sermons" links={recovery} />
       <div className="flex items-center justify-between">
         <div>
@@ -159,7 +169,7 @@ export default function SermonsPage() {
                 <Input
                   placeholder="Search sermons..."
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => { setSearch(e.target.value); setPage(1) }}
                   onKeyDown={handleKeyDown}
                   className="pl-9"
                 />
@@ -170,7 +180,7 @@ export default function SermonsPage() {
               <Input
                 placeholder="Filter by pastor"
                 value={pastor}
-                onChange={(e) => setPastor(e.target.value)}
+                onChange={(e) => { setPastor(e.target.value); setPage(1) }}
                 onKeyDown={handleKeyDown}
               />
             </div>
@@ -279,7 +289,9 @@ export default function SermonsPage() {
                 <CardContent className="p-4">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
-                      <h3 className="font-medium truncate">{sermon.title}</h3>
+                      <h3 className="font-medium truncate">{sermon.title || '?'}</h3>
+                    {local.data?.work[sermon.id]?.conflict ? <Badge variant="outline">Needs review</Badge>
+                      : local.data?.work[sermon.id]?.queued ? <Badge variant="outline">Saved on device</Badge> : null}
                       <p className="text-sm text-muted-foreground mt-1">
                         {sermon.pastor} · {sermon.campus}
                       </p>

@@ -6,6 +6,7 @@ import type { z } from 'zod'
 import { ArrowLeft, ArrowRight, Save, Settings2 } from 'lucide-react'
 import { SERVICE_TYPES, SERVICE_TYPE_LABELS, sermonSchema } from '@bible-notes/shared'
 import type { ServiceType } from '@bible-notes/shared'
+import { sameCollectionValues } from '@/lib/offline-collections'
 import RichTextEditor from '@/components/content/rich-text-editor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -25,6 +26,8 @@ interface SermonEditorProps {
   initialView?: 'details' | 'notes'
   saveLabel: string
   offlineDrafts?: boolean
+  statusLabel?: string
+  localValues?: SermonFormData
 }
 
 export default function SermonEditor({
@@ -36,6 +39,8 @@ export default function SermonEditor({
   initialView = 'details',
   saveLabel,
   offlineDrafts = false,
+  statusLabel,
+  localValues,
 }: SermonEditorProps) {
   const [view, setView] = useState(initialView)
   const topRef = useRef<HTMLDivElement>(null)
@@ -73,7 +78,7 @@ export default function SermonEditor({
   }
 
   function cancel() {
-    if (!isDirty || window.confirm('Discard your unsaved sermon changes?')) onCancel()
+    if (offlineDrafts || !isDirty || window.confirm('Discard your unsaved sermon changes?')) onCancel()
   }
 
   return (
@@ -103,7 +108,8 @@ export default function SermonEditor({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{values.title || 'Sermon notes'}</p>
                 <p className="text-xs text-muted-foreground">
-                  {isSaving ? 'Saving…' : isDirty ? 'Unsaved changes' : 'Ready to take notes'}
+                  {isSaving ? 'Saving…' : offlineDrafts && isDirty && localValues && !sameCollectionValues(values, localValues)
+                    ? 'Saving a local draft…' : statusLabel || (isDirty ? (offlineDrafts ? 'Saving a local draft…' : 'Unsaved changes') : 'Ready to take notes')}
                 </p>
               </div>
               <Button type="submit" disabled={isSaving} className="min-h-11 shrink-0">
@@ -120,7 +126,7 @@ export default function SermonEditor({
                 </p>
               </div>
               <Button type="button" variant="ghost" onClick={cancel} disabled={isSaving}>
-                Cancel
+                {offlineDrafts ? 'Back' : 'Cancel'}
               </Button>
             </>
           )}
@@ -131,7 +137,7 @@ export default function SermonEditor({
           className="space-y-5 rounded-xl border bg-card p-4 sm:p-6 [&_input]:min-h-11 [&_input]:text-base"
         >
           <div className="space-y-2">
-            <Label htmlFor="sermon-title">Title</Label>
+            <Label htmlFor="sermon-title">Title{offlineDrafts ? ' (optional)' : ''}</Label>
             <Input
               id="sermon-title"
               placeholder="What is today's sermon about?"
@@ -256,7 +262,7 @@ export default function SermonEditor({
           )}
           <div className="flex flex-wrap items-center justify-between gap-3 pb-[env(safe-area-inset-bottom)]">
             <Button type="button" variant="ghost" onClick={cancel} disabled={isSaving}>
-              <ArrowLeft className="mr-1 h-4 w-4" /> Cancel
+              <ArrowLeft className="mr-1 h-4 w-4" /> {offlineDrafts ? 'Back' : 'Cancel'}
             </Button>
             <Button type="submit" disabled={isSaving} className="min-h-11">
               <Save className="mr-2 h-4 w-4" />

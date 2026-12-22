@@ -15,11 +15,12 @@
     "build": "tsc --build",
     "dev": "tsc --build --watch",
     "clean": "rm -rf dist",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "test": "node --test tests/client.test.mts"
   },
   "dependencies": {
     "@bible-notes/shared": "workspace:*",
-    "pocketbase": "^0.26.8"
+    "pocketbase": "0.29.0"
   },
   "devDependencies": {
     "@types/node": "^22.19.17",

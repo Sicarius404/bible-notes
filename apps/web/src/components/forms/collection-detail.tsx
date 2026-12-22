@@ -10,7 +10,7 @@ import DeleteDialog from '@/components/delete-dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { useCollectionRecord, useOfflineCollection } from '@/hooks/use-offline-collection'
-import { collectionValues, noteCollections, type NoteCollection } from '@/lib/offline-collections'
+import { collectionValues, latestCollectionDraft, noteCollections, removeCollectionRecord, type NoteCollection } from '@/lib/offline-collections'
 
 function subscribeToDocumentPath() {
   return () => {}
@@ -37,23 +37,20 @@ function NoteDetail({ collection, id, label }: { collection: NoteCollection; id:
   const remove = useMutation({
     mutationFn: () => getPocketBase().collection(collection).delete(id),
     onSuccess: async () => {
-      await change((state) => {
-        const records = { ...state.records }
-        delete records[id]
-        return { ...state, records, library: state.library?.filter((item) => item.id !== id) ?? null }
-      })
+      await change((state) => removeCollectionRecord(state, id))
       void client.invalidateQueries()
       window.location.assign(path)
     },
   })
   if (loading) return <p>Loading {label.toLowerCase()}…</p>
-  const isEditing = editing ?? !!(work?.draft || work?.queued)
-  const values = note && collectionValues(collection, note)
+  const isEditing = editing ?? !!(latestCollectionDraft(work) || work?.queued)
+  const values = collection === 'sermons' && !work?.conflict && (work?.next ?? work?.queued)?.values ||
+    (note && collectionValues(collection, note))
   return <div className="space-y-5">
-    <OfflineLink className="inline-flex min-h-11 items-center gap-2 text-sm text-primary" href={path}>← {library}</OfflineLink>
+    {!(isEditing && collection === 'sermons') && <OfflineLink className="inline-flex min-h-11 items-center gap-2 text-sm text-primary" href={path}>← {library}</OfflineLink>}
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 className="text-2xl font-semibold">{values?.title || values?.topic || label}</h2>
+        <h2 className="text-2xl font-semibold">{values?.title || values?.topic || (collection === 'sermons' ? '?' : label)}</h2>
         {values && <p className="text-sm text-muted-foreground">
           {[values.date, values.pastor, values.campus, values.service_type, values.attendees].filter(Boolean).join(' · ')}
         </p>}
@@ -64,7 +61,9 @@ function NoteDetail({ collection, id, label }: { collection: NoteCollection; id:
           onClick={() => setConfirmDelete(true)}>Delete</Button>
       </div>}
     </header>
-    {isEditing ? <CollectionEditor collection={collection} id={workKey} note={note} close={() => setEditing(false)} /> : <>
+    {isEditing ? <CollectionEditor collection={collection} id={workKey} note={note}
+      close={() => collection === 'sermons' ? window.location.assign(path) : setEditing(false)}
+      onSaved={collection === 'sermons' ? () => window.location.assign(path) : undefined} /> : <>
       <CollectionWorkStatus collection={collection} id={workKey} />
       {note && !work?.deleted ? <Card><CardContent className="p-4 sm:p-6"><HtmlContent html={note.content} linkifyVerses /></CardContent></Card>
         : <div className="space-y-2">

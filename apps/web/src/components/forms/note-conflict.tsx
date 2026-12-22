@@ -5,10 +5,11 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { BibleNoteConflictChoice } from '@/lib/bible-note-conflict'
 
-export default function NoteConflict({ local, server, deletedTitle, resolving, choose }: {
+export default function NoteConflict({ local, server, deletedTitle, unavailable, resolving, choose }: {
   local: ReactNode
   server?: ReactNode
   deletedTitle: string
+  unavailable?: boolean
   resolving?: boolean
   choose: (choice: BibleNoteConflictChoice['kind']) => void
 }) {
@@ -19,7 +20,7 @@ export default function NoteConflict({ local, server, deletedTitle, resolving, c
     resolving={resolving}
     first={{ label: server ? 'Keep local version' : 'Save as a new note',
       select: () => choose(server ? 'keep-local' : 'save-as-new') }}
-    second={{ label: server ? 'Keep server version' : 'Keep deletion',
+    second={{ label: server ? 'Keep server version' : unavailable ? 'Keep draft on this device' : 'Keep deletion',
       select: () => choose(server ? 'keep-server' : 'keep-deletion') }}
   />
 }

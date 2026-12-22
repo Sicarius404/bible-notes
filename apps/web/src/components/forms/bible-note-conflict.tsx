@@ -25,13 +25,23 @@ function Version({ heading, note }: { heading: string; note: NoteVersion }) {
 }
 
 export default function BibleNoteConflict({
-  queued, server, resolving, choose,
+  queued, server, resolving, choose, missing,
 }: {
   queued: BibleNoteValues
   server: BibleNote | null
+  missing?: boolean
   resolving: boolean
   choose: (choice: BibleNoteConflictChoice['kind']) => void
 }) {
+  if (missing && !server) {
+    return <ConflictPanel
+      heading="Original Bible Note unavailable"
+      local={<Version heading="Saved on this device" note={queued} />}
+      resolving={resolving}
+      first={{ label: 'Save as a new note', select: () => choose('save-as-new') }}
+      second={{ label: 'Keep on this device', select: () => choose('keep-deletion') }}
+    />
+  }
   return <NoteConflict
     local={<Version heading="Queued save" note={queued} />}
     server={server && <Version heading="Server version" note={server} />}

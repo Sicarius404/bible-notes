@@ -1,23 +1,23 @@
 'use client'
 
 import { useSyncQueue } from './use-sync-queue'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { createBibleNote, getBibleNote, getPocketBase } from '@bible-notes/pocketbase-client'
+import { getPocketBase } from '@bible-notes/pocketbase-client'
 import type { BibleNote } from '@bible-notes/shared'
 import { ClientResponseError } from 'pocketbase'
-import { acknowledgeBibleNoteEdit, accessBibleNoteEdits, accessBibleNoteLibrary, type BibleNoteEdit, type BibleNoteEdits } from '@/lib/offline-bible-note-storage'
-import { createBibleNoteId, syncBibleNoteCreate, type BibleNoteValues } from '@/lib/offline-bible-note-sync'
+import { acknowledgeBibleNoteEdit, accessBibleNoteEdits, rememberBibleNoteInLibrary, recordBibleNoteDeletion, subscribeBibleNoteStorage, type BibleNoteEdit, type BibleNoteEdits } from '@/lib/offline-bible-note-storage'
+import { bibleNoteCreateTransport, createBibleNoteId, syncBibleNoteCreate, type BibleNoteValues } from '@/lib/offline-bible-note-sync'
 import {
   recordBibleNoteCreateConflict,
   mergeQueuedSave,
+  preserveBibleEditorDraft,
   resolveBibleNoteConflict,
   resolveCompetingBibleNoteSave,
   sameBibleNoteValues,
   type BibleNoteConflictChoice,
   type CompetingBibleNoteSaveChoice,
 } from '@/lib/bible-note-conflict'
-import { updateLibraryNote } from '@/lib/offline-bible-note-library'
 import { bibleNoteLibraryKey, useBibleNoteAccount } from './use-bible-note-library'
 
 export function useBibleNoteEdits() {
@@ -29,7 +29,19 @@ export function useBibleNoteEdits() {
     networkMode: 'always',
     enabled: !!account,
     staleTime: Infinity,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
   })
+  useEffect(() => {
+    if (!account) return
+    const refresh = () => { void client.invalidateQueries({ queryKey: ['bible-note-edits', account], exact: true }) }
+    const unsubscribe = subscribeBibleNoteStorage(account, 'bible-note-edits', refresh)
+    window.addEventListener('online', refresh)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('online', refresh)
+    }
+  }, [account, client])
 
   const updateEdits = useCallback(async (change: (edits: BibleNoteEdits) => BibleNoteEdits) => {
     const edits = await accessBibleNoteEdits(account, change)
@@ -54,60 +66,59 @@ export function useBibleNoteEdit(note: BibleNote | undefined) {
   const account = useBibleNoteAccount()
   const client = useQueryClient()
   const [writeFailed, setWriteFailed] = useState(false)
-  const [draftCollision, setDraftCollision] = useState(false)
-  const knownDraft = note && edits.data?.[note.id]?.draft
   const editorSession = useRef<string | undefined>(undefined)
 
-  const write = useCallback(async (values: BibleNoteValues, submit: boolean) => {
+  const write = useCallback(async (values: BibleNoteValues, submit: boolean, baseline?: BibleNoteValues) => {
     if (!note) return false
     const session = editorSession.current ??= crypto.randomUUID()
-    let collision = false
     try {
       await update(note.id, (previous) => {
         const base = previous?.syncedSession === session && previous.base.updated_at > note.updated_at
           ? previous.base : note
-        if (previous?.competingSave) {
-          if (submit) {
-            return mergeQueuedSave(previous, { id: note.id, revision: crypto.randomUUID(), values, session, base })
-          }
-          if (previous.draft && previous.draftSession !== session &&
-            (draftCollision || !knownDraft || !sameBibleNoteValues(previous.draft, knownDraft))) {
-            // Another editor already owns a different local draft. Let the
-            // user explicitly queue this text before resolving the conflict.
-            collision = true
-            return previous
-          }
+        const current = previous ?? { base }
+        const clearOwnDraft = () => preserveBibleEditorDraft(current, session, base, baseline)
+        const keepDraft = () => preserveBibleEditorDraft(current, session, base, baseline, values)
+        if (!submit) {
+          const saved = previous?.next ?? previous?.queued
+          return saved?.session === session && sameBibleNoteValues(saved.values, values)
+            ? clearOwnDraft() : keepDraft()
         }
-        if (submit && previous?.queued?.attempted && !previous.needsAttention) {
-          return {
-            ...previous, draft: undefined, draftBase: undefined, draftSession: undefined,
-            next: { id: previous.queued.id, values, session, base, revision: crypto.randomUUID() },
-          }
+        if (previous?.competingSave || (previous?.queued && (previous.queued.session !== session ||
+          (previous.next && previous.next.session !== session)))) {
+          const pending = { id: note.id, revision: crypto.randomUUID(), values, session, base }
+          return mergeQueuedSave(clearOwnDraft(), pending)
         }
-        if (!submit || previous?.queued?.attempted) {
-          if (previous?.queued && sameBibleNoteValues((previous.next ?? previous.queued).values, values)) {
-            return previous.draftSession === session
-              ? { ...previous, draft: undefined, draftBase: undefined, draftSession: undefined }
-              : previous
-          }
-          return { ...previous ?? { base }, draft: values, draftBase: base, draftSession: session }
+        if (previous?.queued?.attempted && !previous.needsAttention) {
+          return { ...clearOwnDraft(), next: {
+            id: previous.queued.id, values, session, base, revision: crypto.randomUUID(),
+          } }
         }
-        const create = previous?.originalDeleted
+        if (previous?.queued?.attempted) return keepDraft()
+        const create = previous?.originalDeleted || previous?.originalMissing
         return {
+          ...clearOwnDraft(),
           base,
-          originalDeleted: create,
+          originalDeleted: previous?.originalDeleted,
           replacementId: previous?.replacementId,
-          queued: { id: create ? previous?.queued?.id ?? createBibleNoteId() : note.id, values, revision: crypto.randomUUID(), session, create },
+          conflict: undefined,
+          needsAttention: undefined,
+          next: undefined,
+          queued: {
+            id: create ? previous?.queued?.id ?? createBibleNoteId() : note.id,
+            values,
+            revision: crypto.randomUUID(),
+            session,
+            create,
+          },
         }
       })
-      setDraftCollision(collision)
       setWriteFailed(false)
-      return !collision
+      return true
     } catch {
       setWriteFailed(true)
       return false
     }
-  }, [note, update, knownDraft, draftCollision])
+  }, [note, update])
 
   const resolve = useCallback(async (token: string, choice: BibleNoteConflictChoice) => {
     if (!note) return
@@ -119,7 +130,7 @@ export function useBibleNoteEdit(note: BibleNote | undefined) {
         return next ?? current
       })
       if (!applied || !result) return
-      if (result.originalDeleted || choice.kind === 'keep-server') {
+      if ((result.originalDeleted && !result.originalMissing) || choice.kind === 'keep-server') {
         await rememberBibleNote(client, account, note.id, result.originalDeleted ? null : result.base)
         void client.invalidateQueries({ queryKey: ['bible-notes'] })
         if (choice.kind === 'keep-server') {
@@ -155,10 +166,9 @@ export function useBibleNoteEdit(note: BibleNote | undefined) {
     resolveCompeting,
     loading: edits.isPending,
     storageError: edits.isError || writeFailed,
-    draftCollision,
     resetEditorSession: () => { editorSession.current = undefined },
-    saveDraft: useCallback((values: BibleNoteValues) => write(values, false), [write]),
-    submit: useCallback((values: BibleNoteValues) => write(values, true), [write]),
+    saveDraft: useCallback((values: BibleNoteValues, baseline?: BibleNoteValues) => write(values, false, baseline), [write]),
+    submit: useCallback((values: BibleNoteValues, baseline?: BibleNoteValues) => write(values, true, baseline), [write]),
   }
 }
 
@@ -197,10 +207,10 @@ export function useSyncBibleNoteEdits() {
       const { title, date, verse_refs, content } = queued.values
       let note: BibleNote
       if (queued.create) {
-        const result = await syncBibleNoteCreate<BibleNote>(queued, {
-          create: (values) => createBibleNote(values, requestOptions()),
-          get: (noteId) => getBibleNote(noteId, requestOptions()),
+        const transport = bibleNoteCreateTransport<BibleNote>({
+          send: (path, options) => pb.send(path, { ...options, ...requestOptions() }),
         })
+        const result = await syncBibleNoteCreate<BibleNote>(queued, transport)
         if (result.status !== 'synced') {
           if (result.status === 'conflict') {
             const server = result.server
@@ -217,7 +227,7 @@ export function useSyncBibleNoteEdits() {
             } else {
               await updateEdits((all) => recordBibleNoteCreateConflict(all, id, queued.revision, server))
             }
-            await rememberBibleNote(client, account, id, server)
+            await rememberBibleNote(client, account, attempt.originalMissing ? server.id : id, server)
           } else if (result.status === 'deleted') {
             await update(id, (latest) => latest?.queued?.revision === queued.revision
               ? {
@@ -245,9 +255,10 @@ export function useSyncBibleNoteEdits() {
         } catch (error) {
           if (error instanceof ClientResponseError && error.status &&
             ![401, 408, 429].includes(error.status) && error.status < 500) {
+            const missing = error.response.code === 'bible_note_missing'
             const server = error.response.code === 'bible_note_changed'
               ? error.response.data?.note as BibleNote | undefined
-              : error.response.code === 'bible_note_deleted' ? null : undefined
+              : error.response.code === 'bible_note_deleted' || missing ? null : undefined
             await update(id, (latest) => {
               if (latest?.queued?.revision !== queued.revision) return latest
               const rejected = error.status === 400 || error.status === 422
@@ -255,7 +266,7 @@ export function useSyncBibleNoteEdits() {
                 ...latest,
                 queued: { ...latest.queued, attempted: !rejected },
                 needsAttention: true,
-                conflict: server === undefined ? undefined : { token: crypto.randomUUID(), server },
+                conflict: server === undefined ? undefined : { token: crypto.randomUUID(), server, missing },
               }
             })
           }
@@ -275,10 +286,27 @@ export function useSyncBibleNoteEdits() {
   useSyncQueue(account, 'edits', pending, sync)
 }
 
-async function rememberBibleNote(client: QueryClient, account: string, previousId: string, note: BibleNote | null) {
-  const snapshot = await accessBibleNoteLibrary(account, (notes) => updateLibraryNote(notes, previousId, note))
-  client.setQueryData(bibleNoteLibraryKey(account), snapshot)
-  if (note) showBibleNote(client, account, note)
+export async function forgetDeletedBibleNote(client: QueryClient, account: string, id: string) {
+  const listKey = ['bible-notes', account]
+  await client.cancelQueries({ queryKey: listKey })
+  await client.cancelQueries({ queryKey: ['bible-note', account, id] })
+  const { library, edits } = await recordBibleNoteDeletion(account, id)
+  if (library !== undefined) client.setQueryData(bibleNoteLibraryKey(account), library)
+  if (edits) client.setQueryData(['bible-note-edits', account], edits)
+  client.removeQueries({ queryKey: ['bible-note', account, id] })
+  client.setQueriesData<{ items: BibleNote[]; totalItems: number }>({ queryKey: listKey }, (current) => current && ({
+    ...current,
+    items: current.items.filter((note) => note.id !== id),
+    totalItems: current.totalItems - Number(current.items.some((note) => note.id === id)),
+  }))
+  void client.invalidateQueries({ queryKey: listKey })
+}
+
+export async function rememberBibleNote(client: QueryClient, account: string, previousId: string, note: BibleNote | null) {
+  const { library } = await rememberBibleNoteInLibrary(account, previousId, note)
+  if (library !== undefined) client.setQueryData(bibleNoteLibraryKey(account), library)
+  if (note && library !== undefined) showBibleNote(client, account, note)
+  if (!note) client.removeQueries({ queryKey: ['bible-note', account, previousId] })
 }
 
 function showBibleNote(client: QueryClient, account: string, note: BibleNote) {

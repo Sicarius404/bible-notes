@@ -1,6 +1,8 @@
 services:
   pocketbase:
-    image: ghcr.io/muchobien/pocketbase:0.37.2
+    build:
+      context: ./server
+      dockerfile: Dockerfile.pocketbase
     container_name: bible-notes-pb
     restart: unless-stopped
     ports:
@@ -12,8 +14,6 @@ services:
       - ./server/hooks:/pb_hooks
     environment:
       - TZ=UTC
-      # PocketBase settings
-      - PB_SETTINGS_METRICS_ENABLED=false
 
   web:
     build:

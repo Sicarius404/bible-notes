@@ -6,8 +6,8 @@ import { downloadBibleNotes, getPocketBase } from '@bible-notes/pocketbase-clien
 import type { BibleNote } from '@bible-notes/shared'
 import { useAuth } from '@/components/providers/pocketbase-provider'
 import { prepareBibleNoteShell } from '@/lib/bible-note-shell'
-import { libraryRecords, mergeLibraryDownload } from '@/lib/offline-bible-note-library'
-import { accessLibrarySnapshot, accessBibleNoteLibrary } from '@/lib/offline-bible-note-storage'
+import { libraryRecords, type LibrarySnapshot } from '@/lib/offline-bible-note-library'
+import { accessLibrarySnapshot, beginBibleNoteDownload, completeBibleNoteDownload, subscribeBibleNoteStorage } from '@/lib/offline-bible-note-storage'
 import { currentLibraryDownloadAccess, subscribeLibraryDownloadConditions, useLibraryDownloadPolicy } from './use-library-download-policy'
 
 function subscribeOnline(onChange: () => void) {
@@ -42,13 +42,18 @@ export function useBibleNoteLibrary() {
   const client = useQueryClient()
   const canDownload = !!account && online && isAuthenticated
 
-  const local = useQuery<BibleNote[] | null>({
+  const local = useQuery<LibrarySnapshot>({
     queryKey: bibleNoteLibraryKey(account),
-    queryFn: () => accessBibleNoteLibrary(account),
+    queryFn: () => accessLibrarySnapshot(account),
     enabled: !!account,
     networkMode: 'always',
     staleTime: Infinity,
   })
+  useEffect(() => {
+    if (!account) return
+    const refresh = () => { void client.invalidateQueries({ queryKey: bibleNoteLibraryKey(account), exact: true }) }
+    return subscribeBibleNoteStorage(account, 'bible-note-library', refresh)
+  }, [account, client])
   const fetchLibrary = async (signal: AbortSignal, access: 'automatic' | 'manual') => {
     const pb = getPocketBase()
     const token = pb.authStore.token
@@ -65,7 +70,7 @@ export function useBibleNoteLibrary() {
     try {
       check()
       request.signal.throwIfAborted()
-      const before = await accessLibrarySnapshot(account)
+      const before = await beginBibleNoteDownload(account)
       check()
       request.signal.throwIfAborted()
       const notes = await downloadBibleNotes({
@@ -76,9 +81,9 @@ export function useBibleNoteLibrary() {
       if (notes.some((note) => note.user_id !== user?.id)) {
         throw new Error('The download returned notes for a different account.')
       }
-      const snapshot = await accessBibleNoteLibrary(account, (current) => {
+      const snapshot = await completeBibleNoteDownload(account, before, notes, () => {
         check()
-        return request.signal.aborted ? current : mergeLibraryDownload(libraryRecords(before), libraryRecords(current), notes)
+        return !request.signal.aborted
       })
       request.signal.throwIfAborted()
       client.setQueryData(bibleNoteLibraryKey(account), snapshot)
@@ -125,8 +130,10 @@ export function useBibleNoteLibrary() {
             : policy.access === 'manual' && !manual.isSuccess ? 'Waiting for you to start the Bible Notes download'
               : 'Preparing Bible Notes for offline use…'
 
+  const notes: BibleNote[] | null = local.data ? libraryRecords(local.data) : null
   return {
-    notes: local.data ?? null,
+    notes,
+    isComplete: Array.isArray(local.data),
     loading: !!account && local.isPending,
     status,
     policy,

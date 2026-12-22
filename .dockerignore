@@ -12,3 +12,11 @@ docker-compose*
 .env.local
 .vscode
 .idea
+
+# Private PocketBase state and locally downloaded/tested versions.
+server/pb_data
+server/pb_public
+server/pocketbase
+backups
+.worktrees
+.local-upgrade

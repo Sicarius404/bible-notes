@@ -16,11 +16,12 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Pencil, Trash2, ArrowLeft, ExternalLink } from 'lucide-react'
 import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
-import { useBibleNoteEdit, useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
+import { forgetDeletedBibleNote, useBibleNoteEdit, useBibleNoteEdits } from '@/hooks/use-bible-note-edits'
 import { createBibleNoteConflictChoice } from '@/lib/bible-note-conflict-choice'
+import type { BibleNoteValues } from '@/lib/offline-bible-note-sync'
 import type { BibleNoteConflictChoice, CompetingBibleNoteSaveChoice } from '@/lib/bible-note-conflict'
 import { useAuth } from '@/components/providers/pocketbase-provider'
-import Link from '@/components/navigation/offline-link'
+import Link, { openNotePage } from '@/components/navigation/offline-link'
 
 function subscribeToDocumentPath() {
   return () => {}
@@ -53,11 +54,13 @@ function BibleNoteDetail({ id }: { id: string }) {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [resolving, setResolving] = useState(false)
   const [editorVersion, setEditorVersion] = useState(0)
+  const [chosenDraft, setChosenDraft] = useState<BibleNoteValues>()
   const draftControl = useRef<BibleNoteDraftControl>(null)
   const localEdit = edits.data?.[id]
   const conflict = localEdit?.conflict
   const competingSave = localEdit?.competingSave
   const originalDeleted = !!localEdit?.originalDeleted
+  const originalMissing = !!localEdit?.originalMissing
 
   const remote = useQuery({
     queryKey: ['bible-note', account, id],
@@ -70,8 +73,9 @@ function BibleNoteDetail({ id }: { id: string }) {
   })
   const downloaded = library.notes?.find((note) => note.id === id)
   const note = originalDeleted ? localEdit?.base : (canUseServer ? remote.data : undefined) ?? downloaded ?? localEdit?.base
-  const localWork = !!(localEdit?.queued || localEdit?.draft || localEdit?.competingSave)
-  const recoveredBase = localEdit?.draftBase ?? localEdit?.base
+  const otherDrafts = Object.entries(localEdit?.otherDrafts ?? {})
+  const localWork = !!(localEdit?.queued || localEdit?.draft || localEdit?.competingSave || otherDrafts.length)
+  const recoveredBase = localEdit?.draftBase ?? otherDrafts[0]?.[1].base ?? localEdit?.base
   if (!editing && !editorClosed && localWork && recoveredBase) setEditing(recoveredBase)
   const base = editing ?? (localWork ? recoveredBase : note)
   const isEditing = !editorClosed && (originalDeleted ? localWork : !!(editing || localWork))
@@ -79,17 +83,31 @@ function BibleNoteDetail({ id }: { id: string }) {
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteBibleNote(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['bible-notes'] })
-      void queryClient.invalidateQueries({ queryKey: ['bible-note-download', account] })
-      router.push('/bible-notes')
+    onSuccess: async () => {
+      await forgetDeletedBibleNote(queryClient, account, id)
+      openNotePage('/bible-notes', router.push)
     },
   })
 
   const closeEditor = () => {
     sync.resetEditorSession()
     setEditing(undefined)
+    setChosenDraft(undefined)
     setEditorClosed(true)
+  }
+
+  const leave = async () => {
+    if (await draftControl.current?.flushDraft() === false) return
+    openNotePage('/bible-notes', router.push)
+  }
+
+  const openDraft = async (draft: { values: BibleNoteValues; base: BibleNote }) => {
+    if (await draftControl.current?.flushDraft() === false) return
+    sync.resetEditorSession()
+    setEditing(draft.base)
+    setChosenDraft(draft.values)
+    setEditorClosed(false)
+    setEditorVersion((version) => version + 1)
   }
 
   const choose = async (kind: BibleNoteConflictChoice['kind']) => {
@@ -100,7 +118,7 @@ function BibleNoteDetail({ id }: { id: string }) {
       if (await draftControl.current?.flushDraft() === false) return
       const choice = createBibleNoteConflictChoice(kind)
       const result = await sync.resolve(token, choice)
-      if (result && !result.draft && !result.competingSave && (kind === 'keep-server' || kind === 'keep-deletion')) closeEditor()
+      if (result && !result.draft && !Object.keys(result.otherDrafts ?? {}).length && !result.competingSave && (kind === 'keep-server' || kind === 'keep-deletion')) closeEditor()
     } finally {
       setResolving(false)
     }
@@ -143,12 +161,17 @@ function BibleNoteDetail({ id }: { id: string }) {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <Button asChild variant="ghost" size="icon">
-            <Link href="/bible-notes" aria-label="Back to notes"><ArrowLeft className="h-4 w-4" /></Link>
+            <Link href="/bible-notes" aria-label="Back to notes" onClick={(event) => {
+              if (!isEditing || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              void leave()
+            }}><ArrowLeft className="h-4 w-4" /></Link>
           </Button>
           <div>
             <h2 className="text-2xl font-semibold">
               {originalDeleted ? (isEditing ? 'Local draft from a deleted note' : 'Bible Note deleted')
-                : isEditing ? 'Edit Note' : note.title}
+                : isEditing && originalMissing ? 'Local draft from an unavailable note'
+                  : isEditing ? 'Edit Note' : note.title}
             </h2>
             {!isEditing && !originalDeleted && (
               <p className="text-muted-foreground text-sm">
@@ -184,13 +207,20 @@ function BibleNoteDetail({ id }: { id: string }) {
         <BibleNoteConflict
           queued={(localEdit.next ?? localEdit.queued).values}
           server={conflict.server}
+          missing={conflict.missing}
           resolving={resolving}
           choose={(kind) => { void choose(kind) }}
         />
       )}
-      {sync.draftCollision && (
-        <p role="alert">Another tab has a different local draft. Open the note editor and select
-          Save Changes to include your text in the queued saves before choosing.</p>
+      {!!otherDrafts.length && (
+        <section aria-label="Drafts from other editors" className="space-y-2">
+          <h3 className="font-medium">Other drafts on this device</h3>
+          {otherDrafts.map(([session, draft]) => (
+            <Button key={session} variant="outline" onClick={() => { void openDraft(draft) }}>
+              Open draft: {draft.values.title || 'Untitled Note'}
+            </Button>
+          ))}
+        </section>
       )}
       {(conflict || competingSave) && sync.storageError && (
         <p role="alert" className="text-sm text-destructive">
@@ -207,7 +237,7 @@ function BibleNoteDetail({ id }: { id: string }) {
           </summary>
           <BibleNoteForm
             key={editorVersion}
-            initialValues={localEdit?.draft ?? localEdit?.next?.values ?? localEdit?.queued?.values ?? {
+            initialValues={chosenDraft ?? localEdit?.draft ?? localEdit?.next?.values ?? localEdit?.queued?.values ?? otherDrafts[0]?.[1].values ?? {
               title: base.title,
               date: toDateInputValue(base.date),
               content: base.content,
@@ -216,13 +246,13 @@ function BibleNoteDetail({ id }: { id: string }) {
             }}
             saveDraft={sync.saveDraft}
             submit={sync.submit}
-            hasDraft={!!localEdit?.draft}
+            hasDraft={!!localEdit?.draft || !!otherDrafts.length}
             queued={!!localEdit?.queued}
-            saveBlocked={!sync.draftCollision && (!!competingSave || (!!localEdit?.queued?.attempted && !!localEdit.needsAttention))}
+            saveBlocked={!!localEdit?.queued?.attempted && !!localEdit.needsAttention && !competingSave}
             needsAttention={!!localEdit?.needsAttention}
             synced={!!localEdit?.syncedSession}
             storageError={!conflict && !competingSave && sync.storageError}
-            submitLabel={originalDeleted ? 'Save as a new note' : 'Save Changes'}
+            submitLabel={originalDeleted || originalMissing ? 'Save as a new note' : 'Save Changes'}
             onClose={closeEditor}
             draftControl={draftControl}
             resolving={resolving}

@@ -12,6 +12,19 @@ Developer ($99/yr) or Google Play ($25) fees**. The app is installable because
 it is served over HTTPS with a `manifest.json`, raster home-screen icons and a
 service worker (`next-pwa`) — all already configured in `apps/web`.
 
+### Distinguishing staging from production
+
+The staging Compose build sets `NEXT_PUBLIC_APP_VARIANT=dev`: it uses green
+accents, a **DEV** label, and a green **Bible Dev** install icon. Both builds
+use the same `/manifest.json` path on their respective origins so existing
+installs can still receive updates. Production and unmarked
+builds keep the original gold **Bible Notes** identity. To preview the dev
+branding locally, set the variable before starting or building the web app.
+An already-installed staging shortcut may keep its old name or icon until
+the OS refreshes it. If it does not, confirm pending work is synced and backed
+up before removing or replacing a shortcut. Do not clear site data as part of
+a branding update.
+
 ## Repository layout
 
 ```text
@@ -54,3 +67,7 @@ pnpm build
 ```
 
 Copy `.env.example` to the appropriate local environment file before starting the apps.
+
+PocketBase is pinned to 0.43.3. For an existing database, follow the
+[upgrade and rollback runbook](docs/pocketbase-upgrade-0.43.md) before starting
+the new binary against it.

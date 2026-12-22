@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { createBibleNote, getBibleNote, getPocketBase } from '@bible-notes/pocketbase-client'
+import { getPocketBase } from '@bible-notes/pocketbase-client'
 import { ClientResponseError } from 'pocketbase'
 import { useSyncQueue } from '@/hooks/use-sync-queue'
 import { useAuth } from './pocketbase-provider'
@@ -10,18 +10,21 @@ import type { BibleNote } from '@bible-notes/shared'
 import { bibleNoteLibraryKey } from '@/hooks/use-bible-note-library'
 import {
   accessBibleNoteCreation,
+  listBibleNoteCreations,
+  subscribeBibleNoteStorage,
   writeCreationForm,
   acknowledgeBibleNoteCreation,
   transferBibleNoteCreationConflict,
   type BibleNoteCreation,
 } from '@/lib/offline-bible-note-storage'
-import { createBibleNoteId, syncBibleNoteCreate, type BibleNoteValues } from '@/lib/offline-bible-note-sync'
+import { bibleNoteCreateTransport, createBibleNoteId, syncBibleNoteCreate, type BibleNoteValues } from '@/lib/offline-bible-note-sync'
 
 type BibleNoteSync = {
-  creation: BibleNoteCreation | undefined
+  creations: Record<string, BibleNoteCreation> | undefined
   storageError: boolean
-  saveDraft: (values: BibleNoteValues) => Promise<boolean>
-  submit: (values: BibleNoteValues) => Promise<boolean>
+  write: (creationId: string, writer: string, reviewedEpoch: string | undefined, values: BibleNoteValues,
+    submit: boolean, reviewedId?: string, reviewedSaveState?: string) =>
+    Promise<{ accepted: boolean; creationId: string; forked: boolean; creation: BibleNoteCreation } | undefined>
 }
 
 const BibleNoteSyncContext = createContext<BibleNoteSync | null>(null)
@@ -33,25 +36,20 @@ export function useBibleNoteSync() {
 export function BibleNoteSyncProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth()
   if (!user) return children
-
-  return (
-    <AccountBibleNoteSync key={user.id} userId={user.id}>
-      {children}
-    </AccountBibleNoteSync>
-  )
+  return <AccountBibleNoteSync key={user.id} userId={user.id}>{children}</AccountBibleNoteSync>
 }
 
 function AccountBibleNoteSync({ children, userId }: { children: React.ReactNode; userId: string }) {
-  const [creation, setCreation] = useState<BibleNoteCreation>()
+  const [creations, setCreations] = useState<BibleNoteSync['creations']>()
   const [storageError, setStorageError] = useState(false)
   const [localWriteError, setLocalWriteError] = useState(false)
   const queryClient = useQueryClient()
   const account = JSON.stringify([getPocketBase().baseURL, userId])
 
-  const accessCreation = useCallback(async (change?: (current: BibleNoteCreation) => BibleNoteCreation) => {
+  const accessCreations = useCallback(async () => {
     try {
-      const current = await accessBibleNoteCreation(account, change)
-      setCreation(current)
+      const current = await listBibleNoteCreations(account)
+      setCreations(current)
       setStorageError(false)
       return current
     } catch {
@@ -60,101 +58,89 @@ function AccountBibleNoteSync({ children, userId }: { children: React.ReactNode;
   }, [account])
 
   const sync = useCallback(async () => {
-    const canSync = () => {
-      const { authStore } = getPocketBase()
-      return navigator.onLine && authStore.isValid && authStore.record?.id === userId
-    }
-    const requestOptions = () => {
-      if (!canSync()) throw new ClientResponseError({ status: 0 })
-      return { requestKey: null, signal: AbortSignal.timeout?.(10_000) }
-    }
+    const pb = getPocketBase()
+    const canSync = () => navigator.onLine && pb.authStore.isValid &&
+      JSON.stringify([pb.baseURL, pb.authStore.record?.id]) === account
+    const current = await accessCreations()
+    if (!current || !canSync()) return
 
-    const current = await accessCreation()
-    if (!current?.queued || current.needsAttention || !canSync()) return
-
-    const attempt = await accessCreation((latest) => {
-      if (!latest.queued || latest.needsAttention || latest.queued.attempted) return latest
-      return { ...latest, queued: { ...latest.queued, attempted: true } }
-    })
-    const queued = attempt?.queued
-    if (!queued || attempt.needsAttention) return
-
-    const result = await syncBibleNoteCreate<BibleNote>(queued, {
-      create: (note) => createBibleNote(note, requestOptions()),
-      get: (id) => getBibleNote(id, requestOptions()),
-    })
-    if (result.status === 'waiting') return
-
-    if (result.status === 'synced') {
+    for (const [creationId, entry] of Object.entries(current)) {
+      if (!canSync()) break
+      if (!entry.queued || entry.needsAttention) continue
       try {
-        const confirmed = await acknowledgeBibleNoteCreation(account, queued.revision, result.note)
-        if (confirmed.edits) queryClient.setQueryData(['bible-note-edits', account], confirmed.edits)
-        if (confirmed.library) queryClient.setQueryData(bibleNoteLibraryKey(account), confirmed.library)
-        setCreation(confirmed.creation)
-        setStorageError(false)
-        void queryClient.invalidateQueries({ queryKey: ['bible-notes'] })
-      } catch {
-        setStorageError(true)
-      }
-      return
-    }
-    if (result.status === 'conflict' || result.status === 'deleted') {
-      try {
-        const server = result.status === 'conflict' ? result.server : null
-        const transferred = await transferBibleNoteCreationConflict(account, userId, queued.revision, server)
-        if (transferred.edits) queryClient.setQueryData(['bible-note-edits', account], transferred.edits)
-        if (transferred.library) queryClient.setQueryData(bibleNoteLibraryKey(account), transferred.library)
-        setCreation(transferred.creation)
-        setStorageError(false)
-        void queryClient.invalidateQueries({ queryKey: ['bible-notes'] })
-      } catch {
-        setStorageError(true)
-      }
-      return
-    }
-    await accessCreation((latest) => {
-      if (latest.queued?.revision !== queued.revision) return latest
-      if (result.status === 'rejected') {
-        if (latest.next) {
-          return { draft: latest.draft, queued: latest.next }
+        const attempt = await accessBibleNoteCreation(account, creationId, (latest) => {
+          if (!latest.queued || latest.needsAttention || latest.queued.attempted) return latest
+          return { ...latest, queued: { ...latest.queued, attempted: true } }
+        })
+        const queued = attempt.queued
+        if (!queued || attempt.needsAttention || !canSync()) continue
+        const transport = bibleNoteCreateTransport<BibleNote>({
+          send: (path, options) => {
+            if (!canSync()) throw new ClientResponseError({ status: 0 })
+            return pb.send(path, { ...options, signal: AbortSignal.timeout?.(10_000) })
+          },
+        })
+        const result = await syncBibleNoteCreate<BibleNote>(queued, transport)
+        if (result.status === 'waiting') continue
+
+        if (result.status === 'synced' || result.status === 'conflict' || result.status === 'deleted') {
+          const confirmed = result.status === 'synced'
+            ? await acknowledgeBibleNoteCreation(account, creationId, queued.revision, result.note)
+            : await transferBibleNoteCreationConflict(account, creationId, userId, queued.revision,
+              result.status === 'conflict' ? result.server : null)
+          if (confirmed.edits) queryClient.setQueryData(['bible-note-edits', account], confirmed.edits)
+          if (confirmed.library !== undefined) queryClient.setQueryData(bibleNoteLibraryKey(account), confirmed.library)
+          void queryClient.invalidateQueries({ queryKey: ['bible-notes', account] })
+        } else {
+          await accessBibleNoteCreation(account, creationId, (latest) => {
+            if (latest.queued?.revision !== queued.revision) return latest
+            if (result.status === 'rejected') {
+              if (latest.next) return { ...latest, queued: latest.next, next: undefined }
+              return { ...latest, queued: { ...latest.queued, attempted: false }, needsAttention: true }
+            }
+            return { ...latest, needsAttention: true }
+          })
         }
-        return { ...latest, queued: { ...latest.queued, attempted: false }, needsAttention: true }
+      } catch {
+        setStorageError(true)
       }
-      return { ...latest, needsAttention: true }
-    })
-  }, [accessCreation, account, queryClient, userId])
+    }
+  }, [accessCreations, account, queryClient, userId])
 
   useEffect(() => {
-    const refresh = () => { void accessCreation() }
+    const refresh = () => { void accessCreations() }
+    const unsubscribe = subscribeBibleNoteStorage(account, 'bible-note-creation', refresh)
     refresh()
     window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [accessCreation])
+    window.addEventListener('online', refresh)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('online', refresh)
+    }
+  }, [account, accessCreations])
 
-  const pending = !creation?.needsAttention && creation?.queued
-    ? [creation.queued.revision, creation.next?.revision] : []
+  const pending = Object.values(creations ?? {}).flatMap((entry) => !entry.needsAttention && entry.queued
+    ? [entry.queued.revision, entry.next?.revision] : [])
   useSyncQueue(account, 'creates', pending, sync)
 
-  const reviewedId = creation?.conflictId
-  const write = useCallback(async (values: BibleNoteValues, submit: boolean) => {
+  const write = useCallback(async (creationId: string, writer: string, reviewedEpoch: string | undefined,
+    values: BibleNoteValues, submit: boolean, reviewedId?: string, reviewedSaveState?: string) => {
     try {
-      const result = await writeCreationForm(account, values, reviewedId,
-        submit ? { id: createBibleNoteId(), revision: crypto.randomUUID(), values } : undefined)
+      const result = await writeCreationForm(account, creationId, writer, reviewedEpoch, values, reviewedId,
+        submit ? { id: createBibleNoteId(), revision: crypto.randomUUID(), values } : undefined, reviewedSaveState)
       if (result.edits) queryClient.setQueryData(['bible-note-edits', account], result.edits)
-      setCreation(result.creation)
+      setCreations((previous) => ({ ...previous, [result.creationId]: result.creation }))
       setLocalWriteError(false)
-      return result.accepted
+      return result
     } catch {
       setLocalWriteError(true)
-      return false
+      return undefined
     }
-  }, [account, queryClient, reviewedId])
-
-  const saveDraft = useCallback((values: BibleNoteValues) => write(values, false), [write])
-  const submit = useCallback((values: BibleNoteValues) => write(values, true), [write])
+  }, [account, queryClient])
 
   return (
-    <BibleNoteSyncContext.Provider value={{ creation, storageError: storageError || localWriteError, saveDraft, submit }}>
+    <BibleNoteSyncContext.Provider value={{ creations, storageError: storageError || localWriteError, write }}>
       {children}
     </BibleNoteSyncContext.Provider>
   )

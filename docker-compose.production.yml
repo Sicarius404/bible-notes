@@ -11,9 +11,8 @@ services:
       # Migrations are baked into the image at /pb_migrations — no bind mount needed
     environment:
       - TZ=UTC
-      - PB_SETTINGS_METRICS_ENABLED=false
       - PB_ADMIN_EMAIL=${PB_ADMIN_EMAIL:-admin@bible.zonit.co.za}
-      - PB_ADMIN_PASSWORD=${PB_ADMIN_PASSWORD:-changeme123}
+      - PB_ADMIN_PASSWORD=${PB_ADMIN_PASSWORD:?Set a unique production password in Coolify}
     # NO command override — let the entrypoint set --dir, --publicDir, --hooksDir, and auto-create superuser
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8090/api/health"]
