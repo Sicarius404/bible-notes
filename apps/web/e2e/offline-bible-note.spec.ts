@@ -1043,7 +1043,21 @@ for (const { destination, competing, hasDraft, stale } of [
       const staleTitle = staleTab.getByLabel('Title', { exact: true })
       await expect(staleTitle).toBeVisible()
       await staleTitle.fill('Third submission')
+      // The conflict button is already visible. Wait for the third submission's
+      // transaction to commit before closing the tab that owns the write.
+      await staleTab.evaluate(() => {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (value, key) {
+          if (this.name === 'bible-note-edits' && Object.values(value).some(edit =>
+            (edit as { competingSave?: { additional?: { values: { title: string } }[] } })
+              .competingSave?.additional?.some(job => job.values.title === 'Third submission'))) {
+            this.transaction.addEventListener('complete', () => performance.mark('third-committed'))
+          }
+          return put.call(this, value, key)
+        }
+      })
       await staleTab.getByRole('button', { name: 'Save Changes' }).click()
+      await expect.poll(() => staleTab.evaluate(() => performance.getEntriesByName('third-committed').length)).toBeGreaterThan(0)
       await expect(staleTab.getByRole('button', { name: 'Keep incoming queued save' })).toBeVisible()
       await staleTab.close()
     }
