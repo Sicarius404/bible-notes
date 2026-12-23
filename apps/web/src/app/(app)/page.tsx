@@ -149,7 +149,7 @@ export default function HomePage() {
       )}
 
       {/* Recent Items */}
-      <div className="grid md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 [overflow-wrap:anywhere]">
         {/* Recent Bible Notes */}
         <Card>
           <CardHeader className="pb-3">
@@ -232,7 +232,7 @@ export default function HomePage() {
                       {[sermon.date && format(parseISO(sermon.date), 'MMM d, yyyy'), sermon.pastor === '?' ? '' : sermon.pastor,
                         sermon.campus === '?' ? '' : sermon.campus, SERVICE_TYPE_LABELS[sermon.service_type]].filter(Boolean).join(' · ')}
                     </p>
-                    {(!sermon.title || sermon.title === '?') && <p className="truncate text-sm text-muted-foreground">{getContentPreview(sermon.content, 100)}</p>}
+                    {(!sermon.title || sermon.title === '?') && <p className="line-clamp-2 text-sm text-muted-foreground">{getContentPreview(sermon.content, 100)}</p>}
                   </div>
                 </Link>
               ))

@@ -58,7 +58,7 @@ export default function SermonsPage() {
     campus: campus || undefined, service_type: serviceType || undefined,
     date_from: dateFrom || undefined, date_to: dateTo || undefined, page, per_page: 10,
   }
-  const { data, recovery, isLoading, status, canUseServer, local, syncNow, syncing, syncFailed, syncNeedsReview, syncWaitingWifi, isError, retry } = useCollectionList('sermons', filters, () => listSermons(filters))
+  const { data, recovery, isLoading, status, canUseServer, local, syncedAt, syncNow, syncing, syncFailed, syncNeedsReview, syncWaitingWifi, isError, retry } = useCollectionList('sermons', filters, () => listSermons(filters))
 
   const queryClient = useQueryClient()
 
@@ -104,6 +104,7 @@ export default function SermonsPage() {
     setPage(1)
   }
 
+  const queued = Object.values(local.data?.work ?? {}).filter(w => w.queued && !w.rejected && !w.conflict).length
   const handleDelete = () => {
     if (deleteId) {
       deleteMutation.mutate(deleteId)
@@ -111,14 +112,18 @@ export default function SermonsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="status" className="text-sm text-muted-foreground">
+        <div role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
           <p>{syncing ? 'Syncing sermons…' : syncFailed ? 'Couldn’t finish syncing. Your sermons remain on this device.'
             : !canUseServer ? 'Offline. New sermons save on this device.'
               : syncNeedsReview ? 'Some sermons need review before they can sync.'
-                : syncWaitingWifi ? 'Saved changes checked. Downloads resume on Wi-Fi.' : status}</p>
-          {local.data?.lastDownloadAt && <p>Last checked online: {format(new Date(local.data.lastDownloadAt), 'MMM d, HH:mm')}</p>}
+                : syncWaitingWifi ? 'Saved changes checked. Downloads resume on Wi-Fi.' : status}
+          </p>
+          {canUseServer && !queued && syncedAt > 0 && !syncing && !syncFailed && !syncNeedsReview && !syncWaitingWifi &&
+            <p className="text-primary">Sermons synced at {format(new Date(syncedAt), 'HH:mm:ss')}</p>}
+          {queued > 0 && <p>{queued} waiting to sync</p>}
+          {!syncedAt && local.data?.lastDownloadAt && <p>Last checked online: {format(new Date(local.data.lastDownloadAt), 'MMM d, HH:mm')}</p>}
         </div>
         <Button variant="outline" disabled={!canUseServer || syncing}
           onClick={() => { void syncNow() }}>{syncing ? 'Syncing…' : 'Sync'}</Button>
@@ -127,28 +132,20 @@ export default function SermonsPage() {
         <Button variant="outline" size="sm" onClick={() => { void retry() }}>Retry</Button>
       </p>}
       <CollectionRecovery collection="sermons" links={recovery} />
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-semibold flex items-center gap-2">
             <Church className="h-6 w-6" /> Sermons
           </h2>
-          <p className="text-muted-foreground">Browse and manage sermon notes</p>
+          <p className="hidden md:block text-muted-foreground">Browse and manage sermon notes</p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="md:hidden">
-            <MobileSearchBar
-              onSearchChange={handleMobileSearch}
-              onFilterChange={handleMobileFilter}
-              filterConfig={filterConfig}
-              placeholder="Search sermons..."
-            />
-          </div>
-          <Link href="/sermons/new">
-            <Button>
+          <Button asChild>
+            <Link href="/sermons/new">
               <Plus className="h-4 w-4 mr-1" />
               New Sermon
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 
@@ -157,6 +154,10 @@ export default function SermonsPage() {
         <Button variant="ghost" asChild><Link href="/legacy-sermons">Legacy Sermons</Link></Button>
       </nav>
 
+      <div className="md:hidden">
+        <MobileSearchBar alwaysOpen onSearchChange={handleMobileSearch} onFilterChange={handleMobileFilter}
+          filterConfig={filterConfig} placeholder="Search sermons..." />
+      </div>
       {/* Filters */}
       <div className="hidden md:block">
         <Card>
@@ -286,10 +287,10 @@ export default function SermonsPage() {
           <div key={sermon.id} className="group relative">
             <Link href={`/sermons/${sermon.id}`} className="block">
               <Card className="hover:border-primary/50 transition-colors cursor-pointer">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between gap-4">
+                <CardContent className="p-4 pr-14">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:justify-between">
                     <div className="flex-1 min-w-0">
-                      <h3 className="font-medium truncate">{sermon.title || '?'}</h3>
+                      <h3 className="font-medium">{sermon.title || '?'}</h3>
                     {local.data?.work[sermon.id]?.conflict ? <Badge variant="outline">Needs review</Badge>
                       : local.data?.work[sermon.id]?.queued ? <Badge variant="outline">Saved on device</Badge> : null}
                       <p className="text-sm text-muted-foreground mt-1">
@@ -299,7 +300,7 @@ export default function SermonsPage() {
                         {getContentPreview(sermon.content, 180)}
                       </p>
                     </div>
-                    <div className="flex flex-col items-end gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end shrink-0">
                       <Badge variant="secondary">
                         {SERVICE_TYPE_LABELS[sermon.service_type]}
                       </Badge>

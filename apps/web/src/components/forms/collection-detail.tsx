@@ -46,7 +46,7 @@ function NoteDetail({ collection, id, label }: { collection: NoteCollection; id:
   const isEditing = editing ?? !!(latestCollectionDraft(work) || work?.queued)
   const values = collection === 'sermons' && !work?.conflict && (work?.next ?? work?.queued)?.values ||
     (note && collectionValues(collection, note))
-  return <div className="space-y-5">
+  return <div className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
     {!(isEditing && collection === 'sermons') && <OfflineLink className="inline-flex min-h-11 items-center gap-2 text-sm text-primary" href={path}>← {library}</OfflineLink>}
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>

@@ -132,12 +132,14 @@ export default function CollectionEditor({ collection, id, note, close, onCreate
   }, [discardPending])
   useEffect(() => {
     const flushDraft = () => { void flush() }
+    window.addEventListener('offline', flushDraft)
     const hide = () => { if (document.hidden) flushDraft() }
     window.addEventListener('pagehide', flushDraft)
     window.addEventListener('online', flushDraft)
     document.addEventListener('visibilitychange', hide)
     return () => {
       window.removeEventListener('pagehide', flushDraft)
+      window.removeEventListener('offline', flushDraft)
       window.removeEventListener('online', flushDraft)
       document.removeEventListener('visibilitychange', hide)
       clearTimeout(autosaveTimer.current)
@@ -168,16 +170,22 @@ export default function CollectionEditor({ collection, id, note, close, onCreate
       catch { setError('Couldn’t store this draft on the device.') }
     }
     if (queued && navigator.onLine && !localFirst) void flush()
-    else timer.current = setTimeout(() => { void flush() }, localFirst ? 250 : 350)
+    else if (!localFirst || !hasMeaningfulSermon(snapshot) || !snapshot.date) {
+      timer.current = setTimeout(() => { void flush() }, localFirst ? 5000 : 350)
+    }
     if (localFirst && hasMeaningfulSermon(snapshot) && snapshot.date) {
       autosaveTimer.current = setTimeout(() => {
         void (async () => {
-          await flush()
+          await lastWrite.current
           if (latest.current !== revision) return
           try {
-            await commit(snapshot, editorBase, after)
-            if (latest.current === revision) latest.current = null
+            await commit(snapshot, editorBase, after, claim)
+            if (latest.current === revision) {
+              discardPending()
+              latest.current = null
+            }
           } catch {
+            await flush()
             setError('Couldn’t save on this device. Your draft is still available if it was stored.')
           }
         })()

@@ -1,5 +1,5 @@
 import type { BibleNoteSubmission, BibleNoteValues } from './offline-bible-note-sync'
-import type { NoteCollection, OfflineCollection } from './offline-collections'
+import type { CollectionNote, NoteCollection, OfflineCollection } from './offline-collections'
 import type { BibleNote } from '@bible-notes/shared'
 import { bibleCreationSaveNeedsReview, bibleCreationWriteKey, confirmBibleNoteEdit, mergeCreateConflict, mergeQueuedSave, sameBibleNoteValues } from './bible-note-conflict'
 import { libraryRecords, mergeLibraryDownload, updateLibraryNote, type LibrarySnapshot } from './offline-bible-note-library'
@@ -195,6 +195,28 @@ export async function accessLibrarySnapshot(account: string, change?: (current: 
       resolve(result)
     }
     transaction.onabort = () => reject(transaction.error)
+  })
+}
+
+export async function replaceOfflineAccount(account: string, notes: BibleNote[],
+  collections: [NoteCollection, CollectionNote[]][]) {
+  const db = await openDatabase()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['bible-note-creation', 'bible-note-edits', 'bible-note-library', 'offline-collections'], 'readwrite')
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error)
+    const creations = tx.objectStore('bible-note-creation')
+    creations.delete(account)
+    creations.delete(IDBKeyRange.bound([account, ''], [account, []], false, true))
+    tx.objectStore('bible-note-edits').delete(account)
+    const library = tx.objectStore('bible-note-library')
+    library.delete(metadataKey(account))
+    writeStoredLibrary(library, account, notes, true)
+    for (const [name, items] of collections) {
+      tx.objectStore('offline-collections').put({
+        library: items, records: {}, work: {}, lastDownloadAt: Date.now(),
+      }, JSON.stringify([account, name]))
+    }
   })
 }
 

@@ -109,7 +109,7 @@ export default function SermonEditor({
                 <p className="truncate text-sm font-medium">{values.title || 'Sermon notes'}</p>
                 <p className="text-xs text-muted-foreground">
                   {isSaving ? 'Saving…' : offlineDrafts && isDirty && localValues && !sameCollectionValues(values, localValues)
-                    ? 'Saving a local draft…' : statusLabel || (isDirty ? (offlineDrafts ? 'Saving a local draft…' : 'Unsaved changes') : 'Ready to take notes')}
+                    ? 'Unsaved changes' : statusLabel || (isDirty ? 'Unsaved changes' : 'Ready to take notes')}
                 </p>
               </div>
               <Button type="submit" disabled={isSaving} className="min-h-11 shrink-0">

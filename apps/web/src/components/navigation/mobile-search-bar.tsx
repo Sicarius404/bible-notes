@@ -10,6 +10,7 @@ interface MobileSearchBarProps {
   onSearchChange: (query: string) => void
   onFilterChange?: (filters: FilterState) => void
   filterConfig?: FilterConfig[]
+  alwaysOpen?: boolean
   placeholder?: string
 }
 
@@ -17,6 +18,7 @@ export default function MobileSearchBar({
   onSearchChange,
   onFilterChange,
   filterConfig,
+  alwaysOpen = false,
   placeholder = 'Search...',
 }: MobileSearchBarProps) {
   const [isExpanded, setIsExpanded] = useState(false)
@@ -52,7 +54,7 @@ export default function MobileSearchBar({
 
   const hasFilters = filterConfig && filterConfig.some((f) => filterValues[f.key])
 
-  if (!isExpanded) {
+  if (!alwaysOpen && !isExpanded) {
     return (
       <div className="flex items-center gap-2">
         <Button variant="ghost" size="icon" onClick={handleExpand} aria-label="Search">
@@ -84,13 +86,13 @@ export default function MobileSearchBar({
 
   return (
     <div className="flex items-center gap-2 flex-1">
-      <Button variant="ghost" size="icon" onClick={handleCollapse} aria-label="Back">
+      {!alwaysOpen && <Button variant="ghost" size="icon" onClick={handleCollapse} aria-label="Back">
         <ArrowLeft className="h-5 w-5" />
-      </Button>
-      <div className="relative flex-1">
+      </Button>}
+      <div className="relative min-w-0 flex-1">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <Input
-          autoFocus
+          autoFocus={!alwaysOpen}
           placeholder={placeholder}
           value={query}
           onChange={handleQueryChange}
@@ -101,6 +103,7 @@ export default function MobileSearchBar({
             variant="ghost"
             size="icon"
             className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6"
+            aria-label="Clear search"
             onClick={handleClear}
           >
             <X className="h-3 w-3" />

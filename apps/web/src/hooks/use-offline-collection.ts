@@ -167,6 +167,7 @@ export function useCollectionDownloads() {
   })
   const sermonSync = useQuery({
     queryKey: ['sermon-sync-now', account],
+    networkMode: 'always',
     queryFn: async ({ signal }) => {
       if (!canDownload) throw new Error('Connect to the internet and sign in to sync.')
       // Acknowledgement can expose another revision for the same ID. Drain a
@@ -177,6 +178,7 @@ export function useCollectionDownloads() {
         const state = await accessOfflineCollection(account, 'sermons')
         if (!Object.values(state.work).some((job) => job.queued && !job.conflict && !job.rejected)) break
       }
+      signal.throwIfAborted()
       const waitForWifi = currentLibraryDownloadAccess() === 'wait-for-wifi'
       if (!waitForWifi) await download(signal, 'explicit', ['sermons'])
       const state = await accessOfflineCollection(account, 'sermons')
@@ -203,7 +205,7 @@ export function useCollectionDownloads() {
     failed: automatic.isError || manual.isError || shells.isError,
     downloadNow: () => manual.refetch({ cancelRefetch: false }),
     syncSermonsNow: () => sermonSync.refetch({ cancelRefetch: false }),
-    syncingSermons: sermonSync.isFetching, sermonSyncFailed: sermonSync.isError,
+    syncedAt: sermonSync.dataUpdatedAt, syncingSermons: sermonSync.isFetching, sermonSyncFailed: sermonSync.isError,
     sermonSyncNeedsReview: sermonSync.data === 'review', sermonSyncWaitingWifi: sermonSync.data === 'wifi' }
 }
 
@@ -252,7 +254,7 @@ export function useCollectionList<K extends NoteCollection>(
     } as CollectionNote<K>]
   })
   const fallback = local.data?.library as CollectionNote<K>[] | null | undefined
-  const cached = new Map<string, CollectionNote<K>>((fallback ?? (canUseServer ? remote.data?.items : []) ?? [])
+  const cached = new Map<string, CollectionNote<K>>((fallback ?? remote.data?.items ?? [])
     .filter((note) => !local.data?.deletedIds?.[note.id]).map((note) => [note.id, note]))
   for (const note of Object.values(local.data?.records ?? {}) as CollectionNote<K>[]) {
     if (!local.data?.deletedIds?.[note.id] && (!cached.get(note.id) || cached.get(note.id)!.updated_at < note.updated_at)) {
@@ -273,7 +275,7 @@ export function useCollectionList<K extends NoteCollection>(
   return { data, recovery, isLoading: !data && (local.isPending || (canUseServer && remote.isLoading)),
     isError: !data && (local.isError || remote.isError),
     retry: () => remote.refetch(), status, canUseServer, local,
-    syncNow: downloads.syncSermonsNow, syncing: downloads.syncingSermons, syncFailed: downloads.sermonSyncFailed,
+    syncedAt: downloads.syncedAt, syncNow: downloads.syncSermonsNow, syncing: downloads.syncingSermons, syncFailed: downloads.sermonSyncFailed,
     syncNeedsReview: downloads.sermonSyncNeedsReview, syncWaitingWifi: downloads.sermonSyncWaitingWifi }
 }
 
@@ -298,7 +300,7 @@ export function useCollectionRecord<K extends NoteCollection>(collection: K, id:
   ) ?? id
   const work = local.data?.work[workKey]
   const cached = snapshot && (!remembered || snapshot.updated_at > remembered.updated_at) ? snapshot : remembered
-  const fetched = canUseServer ? remote.data : undefined
+  const fetched = remote.data
   const latest = fetched && (!cached || fetched.updated_at > cached.updated_at) ? fetched : cached
   const note = work?.deleted ? work.saved : local.data?.deletedIds?.[id] ? undefined
     : latest ?? latestCollectionDraft(work)?.base ?? work?.queued?.base
@@ -489,6 +491,11 @@ function useSyncCollection(collection: NoteCollection) {
   const sync = useCallback(async () => {
     await flushCollectionQueue(account, collection, client)
   }, [account, client, collection])
+  useEffect(() => {
+    const reconnect = () => queueFailures.delete(JSON.stringify([account, collection]))
+    window.addEventListener('online', reconnect)
+    return () => window.removeEventListener('online', reconnect)
+  }, [account, collection])
   useSyncQueue(account, collection, pending, sync, 3000)
 }
 

@@ -81,7 +81,7 @@ body {
   color: var(--color-foreground);
   font-size: 0.95rem;
   line-height: 1.7;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 

@@ -2,7 +2,7 @@
 
 import { useState, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { exportAllData, importData } from '@bible-notes/pocketbase-client'
+import { downloadBibleNotes, getPocketBase, exportAllData, importData } from '@bible-notes/pocketbase-client'
 import type { ExportData, ImportResult } from '@bible-notes/pocketbase-client'
 import Link from '@/components/navigation/offline-link'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,11 @@ import { Download, Upload, CheckCircle2, AlertCircle } from 'lucide-react'
 import { InstallInstructions } from '@/components/pwa/install-instructions'
 import { useCollectionDownloads, useOfflineCollection } from '@/hooks/use-offline-collection'
 import { useAuth } from '@/components/providers/pocketbase-provider'
-import { useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
+import { replaceOfflineAccount } from '@/lib/offline-bible-note-storage'
+import { noteCollections, type CollectionNote, type NoteCollection } from '@/lib/offline-collections'
+import { withRequestTimeout } from '@/lib/request-timeout'
+import { BIBLE_NOTE_SHELL_CACHE } from '@/lib/bible-note-shell'
+import { useBibleNoteAccount, useBibleNoteLibrary, useOnline } from '@/hooks/use-bible-note-library'
 
 export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -29,6 +33,31 @@ export default function SettingsPage() {
   const online = useOnline()
   const { isAuthenticated } = useAuth()
   const canUseServer = online && isAuthenticated
+
+  const account = useBibleNoteAccount()
+  const reset = useMutation({
+    mutationFn: async () => {
+      const pb = getPocketBase()
+      const owner = pb.authStore.record?.id
+      const token = pb.authStore.token
+      if (!owner || !pb.authStore.isValid || account !== JSON.stringify([pb.baseURL, owner])) throw new Error()
+      const names = Object.keys(noteCollections) as NoteCollection[]
+      const [notes, ...lists] = await withRequestTimeout(new AbortController().signal, 30_000, signal => {
+        const options = { requestKey: null, signal, sort: 'id', headers: { Authorization: token } }
+        return Promise.all([downloadBibleNotes(options),
+          ...names.map(name => pb.collection(name).getFullList<CollectionNote>(options))] as const)
+      })
+      if ([notes, ...lists].some(items => items.some(item => item.user_id !== owner))) throw new Error()
+      await queryClient.cancelQueries()
+      if (!navigator.onLine || token !== pb.authStore.token) throw new Error()
+      await replaceOfflineAccount(account, notes, names.map((name, i) => [name, lists[i]]))
+      if ('caches' in window) await caches.delete(BIBLE_NOTE_SHELL_CACHE).catch(() => false)
+      void navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {})
+      queryClient.clear()
+      window.location.reload()
+    },
+    retry: false,
+  })
 
   const exportMutation = useMutation({
     mutationFn: exportAllData,
@@ -146,6 +175,23 @@ export default function SettingsPage() {
               </Button>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Hard Reset</CardTitle>
+          <CardDescription>Replace this account’s offline data with a fresh download from the server.
+            Close other Bible Notes tabs first. Unsynced drafts and queued saves will be lost.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Button variant="destructive" disabled={!canUseServer || reset.isPending}
+            onClick={() => {
+              if (window.confirm('Discard all unsynced drafts and queued saves for this account on this device and download all libraries again?')) reset.mutate()
+            }}>
+            {reset.isPending ? 'Downloading libraries…' : 'Hard Reset & Refresh'}
+          </Button>
+          {reset.isError && <p role="alert">Reset failed. Check your connection and sign in again before retrying.</p>}
         </CardContent>
       </Card>
 
