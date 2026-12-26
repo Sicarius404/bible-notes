@@ -40,23 +40,24 @@ export function collectionValues(collection: NoteCollection, note: CollectionVal
   ) as CollectionValues
 }
 
+export function matchesCollectionFilters(values: CollectionValues, filters: CollectionFilters) {
+  const search = filters.search
+  const contains = (value: string | undefined, term: string | undefined) =>
+    !term || !!value?.toLowerCase().includes(term.toLowerCase())
+  const date = values.date.slice(0, 10)
+  return (!filters.date_from || date >= filters.date_from) &&
+    (!filters.date_to || date <= filters.date_to) &&
+    contains(values.pastor, filters.pastor) && contains(values.topic, filters.topic) &&
+    contains(values.campus, filters.campus) &&
+    (!filters.service_type || values.service_type === filters.service_type) &&
+    (!search || [values.title, values.content, values.topic, values.attendees, values.pastor, values.campus]
+      .some((value) => contains(value, search)))
+}
+
 export function searchCollection<T extends CollectionNote>(notes: T[], filters: CollectionFilters) {
   const page = filters.page ?? 1
   const perPage = filters.per_page ?? 20
-  const search = filters.search?.toLowerCase()
-  const matches = notes.filter((note) => {
-    const values: CollectionValues = note
-    const contains = (value: string | undefined, term: string | undefined) =>
-      !term || !!value?.toLowerCase().includes(term.toLowerCase())
-    const date = values.date.slice(0, 10)
-    return (!filters.date_from || date >= filters.date_from) &&
-      (!filters.date_to || date <= filters.date_to) &&
-      contains(values.pastor, filters.pastor) && contains(values.topic, filters.topic) &&
-      contains(values.campus, filters.campus) &&
-      (!filters.service_type || values.service_type === filters.service_type) &&
-      (!search || [values.title, values.content, values.topic, values.attendees, values.pastor, values.campus]
-        .some((value) => contains(value, search)))
-  }).sort((a, b) => b.date.slice(0, 10).localeCompare(a.date.slice(0, 10)) ||
+  const matches = notes.filter(note => matchesCollectionFilters(note, filters)).sort((a, b) => b.date.slice(0, 10).localeCompare(a.date.slice(0, 10)) ||
     (b.updated_at ?? '').replace('T', ' ').localeCompare((a.updated_at ?? '').replace('T', ' ')) || a.id.localeCompare(b.id))
   return {
     items: matches.slice((page - 1) * perPage, page * perPage),

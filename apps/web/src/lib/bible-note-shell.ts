@@ -1,3 +1,5 @@
+import { withRequestTimeout } from './request-timeout'
+
 export const BIBLE_NOTE_SHELL_CACHE = 'bible-note-shell'
 
 export function prepareBibleNoteShell() {
@@ -41,11 +43,12 @@ export async function prepareNoteShells(paths: string[]) {
   const prepared = await Promise.all(paths.map(async (path) => {
     if (await ready(path)) return true
     try {
-      const response = await fetch(path, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout?.(15_000) })
-      if (response.ok && !response.redirected && response.headers.get('content-type')?.startsWith('text/html')) {
+      return await withRequestTimeout(undefined, 15_000, async signal => {
+        const response = await fetch(path, { redirect: 'error', cache: 'no-store', signal })
+        if (!response.ok || response.redirected || !response.headers.get('content-type')?.startsWith('text/html')) return false
         await cache.put(path, response)
         return ready(path)
-      }
+      })
     } catch {
       // Retry when the connection or service worker changes.
     }

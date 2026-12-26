@@ -1,5 +1,7 @@
 'use client'
 
+import { withRequestTimeout } from '@/lib/request-timeout'
+
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getPocketBase } from '@bible-notes/pocketbase-client'
@@ -77,7 +79,7 @@ function AccountBibleNoteSync({ children, userId }: { children: React.ReactNode;
         const transport = bibleNoteCreateTransport<BibleNote>({
           send: (path, options) => {
             if (!canSync()) throw new ClientResponseError({ status: 0 })
-            return pb.send(path, { ...options, signal: AbortSignal.timeout?.(10_000) })
+            return withRequestTimeout(undefined, 10_000, signal => pb.send(path, { ...options, signal }))
           },
         })
         const result = await syncBibleNoteCreate<BibleNote>(queued, transport)

@@ -4,7 +4,7 @@ BIB-1 makes the full note library available offline for Bible Notes, Sermons, Sm
 
 Library downloads and refreshes use **Wi-Fi and mobile data** by default. In **Wi-Fi only** mode, automatic transfers run while the browser reports Wi-Fi. If the browser cannot identify the connection type, the app waits for the user to select **Download now** and prompts them to connect to Wi-Fi first.
 
-Changes submitted with Save sync automatically over any connection when the server is reachable. For repeated saves of the same note while offline, sync the latest explicitly saved version. If the user saves version A and then types version B, B stays a local draft until the user saves it.
+Changes submitted with Save sync automatically over any connection when the server is reachable. Sermons also queue a save automatically after five seconds of inactivity when the entry has a date and meaningful content. For other note types, repeated saves of the same note while offline sync the latest explicitly saved version. If the user saves version A and then types version B, B stays a local draft until the user saves it.
 
 When a queued save conflicts with a server edit, preserve both versions and ask the user which to keep. If another device deleted the note, offer **Save as a new note** or **Keep deletion**.
 

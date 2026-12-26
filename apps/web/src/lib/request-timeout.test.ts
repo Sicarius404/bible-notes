@@ -17,3 +17,15 @@ test('detail requests stop on timeout or query cancellation', async (t) => {
   query.abort()
   await second
 })
+
+test('background requests time out without a parent signal and release timers after success', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const completed = await withRequestTimeout(undefined, 10_000, async signal => signal)
+  const stalled = withRequestTimeout(undefined, 10_000, signal => new Promise<void>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+  const rejected = assert.rejects(stalled, { name: 'AbortError' })
+  t.mock.timers.tick(10_000)
+  await rejected
+  assert.equal(completed.aborted, false)
+})

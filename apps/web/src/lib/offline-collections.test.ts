@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Sermon } from '@bible-notes/shared'
 import {
   acknowledgeCollectionSave, claimCollectionDraft, collectionConflictToken, currentCollectionDraft, hasMeaningfulSermon,
-  queueCollectionSave, recoverLegacySermonDraft, removeCollectionRecord,
+  queueCollectionSave, recoverLegacySermonDraft, removeCollectionRecord, searchCollection,
   type CollectionSubmission, type OfflineCollection,
 // @ts-expect-error TS5097 - these tests are executed directly by Node.
 } from './offline-collections.ts'
@@ -103,4 +103,15 @@ test('copying an unavailable original does not permanently mark its original ID 
   assert.equal(settled.work[original.id]?.saved?.id, copied.id)
   assert.equal(settled.work[copied.id]?.saved?.id, copied.id)
   assert.equal(settled.deletedIds?.[original.id], undefined)
+})
+
+test('offline sermon search combines service type with title, content, pastor and campus', () => {
+  const morning = { ...record('Dawn'), pastor: "O'Neil", campus: 'Hillside' }
+  const evening = { ...morning, service_type: 'evening' as const, id: 'evening12345678' }
+  for (const search of ['dawn', 'NOTES', "o'neil", 'hill']) {
+    const result = searchCollection([morning, evening], { search, service_type: 'evening' })
+    assert.deepEqual(result.items, [evening])
+    assert.equal(result.totalItems, 1)
+  }
+  assert.equal(searchCollection([morning], { search: 'absent' }).totalItems, 0)
 })

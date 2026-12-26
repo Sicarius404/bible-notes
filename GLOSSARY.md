@@ -10,7 +10,7 @@ The current, unsubmitted changes to a note on the device where the user is editi
 
 **Queued save**
 
-The version of a note captured when the user selects Save, while it awaits confirmation that the save succeeded.
+A version of a note awaiting confirmation from the server. Selecting Save queues a version immediately. Sermons also queue a version after five seconds of inactivity when the entry has a date and meaningful content.
 
 **Offline library**
 

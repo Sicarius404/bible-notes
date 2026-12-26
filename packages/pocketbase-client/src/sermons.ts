@@ -81,7 +81,8 @@ export async function listSermons(params?: SermonSearchParams): Promise<{
   }
 
   if (params?.search) {
-    filters.push(`content ~ '${escapeFilterValue(params.search)}'`)
+    const term = escapeFilterValue(params.search)
+    filters.push(`(title ~ '${term}' || content ~ '${term}' || pastor ~ '${term}' || campus ~ '${term}')`)
   }
 
   const result = await pb.collection(COLLECTION).getList(page, perPage, {

@@ -13,7 +13,7 @@ import { accessOfflineCollection } from '@/lib/offline-bible-note-storage'
 import { createBibleNoteId } from '@/lib/offline-bible-note-sync'
 import {
   acknowledgeCollectionSave, claimCollectionDraft, collectionConflictToken, collectionRecoveryLinks, collectionValues,
-  latestCollectionDraft, noteCollections, queueCollectionSave, recoverLegacySermonDraft, removeCollectionRecord, sameCollectionValues, searchCollection,
+  latestCollectionDraft, matchesCollectionFilters, noteCollections, queueCollectionSave, recoverLegacySermonDraft, removeCollectionRecord, sameCollectionValues, searchCollection,
   type CollectionDraftClaim, type CollectionFilters, type CollectionNote, type CollectionValues,
   type NoteCollection, type OfflineCollection,
 } from '@/lib/offline-collections'
@@ -256,12 +256,17 @@ export function useCollectionList<K extends NoteCollection>(
   const fallback = local.data?.library as CollectionNote<K>[] | null | undefined
   const cached = new Map<string, CollectionNote<K>>((fallback ?? remote.data?.items ?? [])
     .filter((note) => !local.data?.deletedIds?.[note.id]).map((note) => [note.id, note]))
+  // Local edits can move a server result out of the current search.
+  const overlay = (note: CollectionNote<K>) => {
+    if (fallback || !remote.data || matchesCollectionFilters(note, filters)) cached.set(note.id, note)
+    else cached.delete(note.id)
+  }
   for (const note of Object.values(local.data?.records ?? {}) as CollectionNote<K>[]) {
     if (!local.data?.deletedIds?.[note.id] && (!cached.get(note.id) || cached.get(note.id)!.updated_at < note.updated_at)) {
-      cached.set(note.id, note)
+      overlay(note)
     }
   }
-  for (const note of submitted) cached.set(note.id, note)
+  for (const note of submitted) overlay(note)
   // Preserve server pagination before the full local snapshot arrives.
   const data = fallback || (!remote.data && cached.size) ? searchCollection([...cached.values()], filters)
     : remote.data ? { ...remote.data, items: [...cached.values()] } : undefined

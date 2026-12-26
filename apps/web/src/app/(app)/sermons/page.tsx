@@ -32,6 +32,8 @@ import type { FilterConfig } from '@/components/navigation/filter-sheet'
 const filterConfig: FilterConfig[] = [
   { key: 'pastor', label: 'Pastor', type: 'text' },
   { key: 'campus', label: 'Campus', type: 'text' },
+  { key: 'service_type', label: 'Service type', type: 'select',
+    options: SERVICE_TYPES.map(value => ({ value, label: SERVICE_TYPE_LABELS[value] })) },
   { key: 'date_from', label: 'From Date', type: 'date' },
   { key: 'date_to', label: 'To Date', type: 'date' },
 ]
@@ -99,6 +101,7 @@ export default function SermonsPage() {
   const handleMobileFilter = (filters: Record<string, string>) => {
     setPastor(filters.pastor || '')
     setCampus(filters.campus || '')
+    setServiceType(SERVICE_TYPES.find(type => type === filters.service_type) ?? '')
     setDateFrom(filters.date_from || '')
     setDateTo(filters.date_to || '')
     setPage(1)

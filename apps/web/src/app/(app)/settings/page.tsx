@@ -48,10 +48,12 @@ export default function SettingsPage() {
           ...names.map(name => pb.collection(name).getFullList<CollectionNote>(options))] as const)
       })
       if ([notes, ...lists].some(items => items.some(item => item.user_id !== owner))) throw new Error()
+      // A missing cache is fine. A storage error must leave unsynced work intact.
+      if (!navigator.onLine || token !== pb.authStore.token) throw new Error()
+      if ('caches' in window) await caches.delete(BIBLE_NOTE_SHELL_CACHE)
       await queryClient.cancelQueries()
       if (!navigator.onLine || token !== pb.authStore.token) throw new Error()
       await replaceOfflineAccount(account, notes, names.map((name, i) => [name, lists[i]]))
-      if ('caches' in window) await caches.delete(BIBLE_NOTE_SHELL_CACHE).catch(() => false)
       void navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {})
       queryClient.clear()
       window.location.reload()
@@ -185,13 +187,14 @@ export default function SettingsPage() {
             Close other Bible Notes tabs first. Unsynced drafts and queued saves will be lost.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
-          <Button variant="destructive" disabled={!canUseServer || reset.isPending}
+          <Button variant="destructive" disabled={!canUseServer || library.policy.access === 'wait-for-wifi' || reset.isPending}
             onClick={() => {
               if (window.confirm('Discard all unsynced drafts and queued saves for this account on this device and download all libraries again?')) reset.mutate()
             }}>
             {reset.isPending ? 'Downloading libraries…' : 'Hard Reset & Refresh'}
           </Button>
-          {reset.isError && <p role="alert">Reset failed. Check your connection and sign in again before retrying.</p>}
+          {library.policy.access === 'wait-for-wifi' && <p>Connect to Wi-Fi to reset this device.</p>}
+          {reset.isError && <p role="alert">Reset failed. Check your connection, sign-in and browser storage before retrying.</p>}
         </CardContent>
       </Card>
 

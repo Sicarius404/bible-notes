@@ -1,5 +1,7 @@
 'use client'
 
+import { withRequestTimeout } from '@/lib/request-timeout'
+
 import { useEffect, useSyncExternalStore } from 'react'
 import { CancelledError, useQuery, useQueryClient } from '@tanstack/react-query'
 import { downloadBibleNotes, getPocketBase } from '@bible-notes/pocketbase-client'
@@ -73,9 +75,9 @@ export function useBibleNoteLibrary() {
       const before = await beginBibleNoteDownload(account)
       check()
       request.signal.throwIfAborted()
-      const notes = await downloadBibleNotes({
-        requestKey: null, signal: request.signal, headers: { Authorization: token },
-      })
+      const notes = await withRequestTimeout(request.signal, 12_000, signal => downloadBibleNotes({
+        requestKey: null, signal, headers: { Authorization: token },
+      }))
       check()
       request.signal.throwIfAborted()
       if (notes.some((note) => note.user_id !== user?.id)) {

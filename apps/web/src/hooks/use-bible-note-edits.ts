@@ -1,5 +1,7 @@
 'use client'
 
+import { withRequestTimeout } from '@/lib/request-timeout'
+
 import { useSyncQueue } from './use-sync-queue'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -200,15 +202,16 @@ export function useSyncBibleNoteEdits() {
       const queued = attempt?.queued
       if (!queued || attempt.needsAttention || attempt.competingSave || !stillSignedIn()) continue
 
-      const requestOptions = () => {
+      const requestOptions = (signal: AbortSignal) => {
         if (!stillSignedIn() || !navigator.onLine) throw new ClientResponseError({ status: 0 })
-        return { requestKey: null, signal: AbortSignal.timeout?.(10_000) }
+        return { requestKey: null, signal }
       }
       const { title, date, verse_refs, content } = queued.values
       let note: BibleNote
       if (queued.create) {
         const transport = bibleNoteCreateTransport<BibleNote>({
-          send: (path, options) => pb.send(path, { ...options, ...requestOptions() }),
+          send: (path, options) => withRequestTimeout(undefined, 10_000, signal =>
+            pb.send(path, { ...options, ...requestOptions(signal) })),
         })
         const result = await syncBibleNoteCreate<BibleNote>(queued, transport)
         if (result.status !== 'synced') {
@@ -247,11 +250,11 @@ export function useSyncBibleNoteEdits() {
         note = result.note
       } else {
         try {
-          note = await pb.send<BibleNote>(`/api/bible-notes/${encodeURIComponent(id)}/offline-save`, {
-            ...requestOptions(),
+          note = await withRequestTimeout(undefined, 10_000, signal => pb.send<BibleNote>(`/api/bible-notes/${encodeURIComponent(id)}/offline-save`, {
+            ...requestOptions(signal),
             method: 'PATCH',
             body: { base: attempt.base, values: { title, date, verse_refs, content }, revision: queued.revision },
-          })
+          }))
         } catch (error) {
           if (error instanceof ClientResponseError && error.status &&
             ![401, 408, 429].includes(error.status) && error.status < 500) {
