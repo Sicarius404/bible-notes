@@ -1,24 +1,25 @@
 'use client'
 
-import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { extractVerseRefs, bibleNoteSchema } from '@bible-notes/shared'
+import { format } from 'date-fns'
+import { extractVerseRefs, bibleNoteSchema, getContentPreview } from '@bible-notes/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import RichTextEditor from '@/components/content/rich-text-editor'
 import { Label } from '@/components/ui/label'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { sameBibleNoteValues } from '@/lib/bible-note-conflict'
 import type { BibleNoteValues } from '@/lib/offline-bible-note-sync'
-import { X, Plus } from 'lucide-react'
+import { X, Plus, ChevronDown } from 'lucide-react'
 import Link from 'next/link'
 
 const formSchema = bibleNoteSchema.extend({
-  title: bibleNoteSchema.shape.title.max(255, 'Title must be 255 characters or fewer'),
-  verse_refs: z.array(z.string()).min(1, 'Add a verse reference'),
+  title: z.string().max(255, 'Title must be 255 characters or fewer'),
+  date: z.string(),
+  verse_refs: z.array(z.string()),
   verseInput: z.string(),
 })
 
@@ -51,6 +52,7 @@ export default function BibleNoteForm({
   needsAttention, storageError, submitLabel, onClose, savedHref, draftControl, resolving, saveDraftImmediately,
   conflictActive, navigate,
 }: BibleNoteFormProps) {
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const originalValues = useRef(initialValues)
   const autosave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const lastSubmitted = useRef<BibleNoteValues | undefined>(undefined)
@@ -131,7 +133,13 @@ export default function BibleNoteForm({
     }
   }, [])
 
-  const onSubmit = async (data: FormData) => {
+  const onSubmit = async (values: FormData) => {
+    // Resolve optional details before queueing so offline retries send identical values.
+    const data = {
+      ...values,
+      title: values.title.trim() ? values.title : getContentPreview(values.content, 60).split('\n')[0] || 'Untitled Note',
+      date: values.date || originalValues.current.date || format(new Date(), 'yyyy-MM-dd'),
+    }
     clearTimeout(autosave.current)
     const submittedDraft = pendingDraft.current
     lastSubmitted.current = data
@@ -143,7 +151,7 @@ export default function BibleNoteForm({
       .then(() => submit(data, originalValues.current)).catch(() => false)
     writingDraft.current = submitted
     if ((await submitted) !== false) {
-      if (!pendingDraft.current && writingDraft.current === submitted) reset(data, { keepValues: true })
+      if (!pendingDraft.current && writingDraft.current === submitted) reset(data)
     } else {
       lastSubmitted.current = undefined
       if (!pendingDraft.current) {
@@ -193,20 +201,29 @@ export default function BibleNoteForm({
       onSubmit={(event) => { void handleSubmit(onSubmit)(event) }}
       inert={resolving}
       aria-busy={resolving}
-      className="space-y-6"
+      data-note-editor
+      className="space-y-3 md:space-y-6"
     >
-      <Card className="border-primary/20 shadow-md bg-card/60 backdrop-blur-sm">
-        <CardHeader>
-          <CardTitle>Note Details</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <section className="rounded-xl border border-primary/20 bg-card/60 md:p-6">
+        <button
+          type="button"
+          className="flex min-h-11 w-full items-center justify-between px-3 text-sm font-medium md:hidden"
+          aria-expanded={detailsOpen}
+          aria-controls="note-details"
+          onClick={() => setDetailsOpen(!detailsOpen)}
+        >
+          Note details (optional)
+          <ChevronDown className={detailsOpen ? 'h-4 w-4 rotate-180' : 'h-4 w-4'} />
+        </button>
+        <h3 className="hidden font-semibold md:block">Note details (optional)</h3>
+        <div id="note-details" className={`space-y-4 p-3 md:mt-4 md:block md:p-0 [&_input]:text-base ${detailsOpen ? '' : 'hidden'}`}>
           {/* Title */}
           <div className="space-y-2">
             <Label htmlFor="title">Title</Label>
             <Input
               id="title"
               maxLength={255}
-              placeholder="Enter a title for your note..."
+              placeholder="Defaults to the start of your note"
               {...register('title')}
             />
             {errors.title && (
@@ -263,39 +280,38 @@ export default function BibleNoteForm({
               <p id="verse-refs-error" role="alert" className="text-sm text-destructive">{errors.verse_refs.message}</p>
             )}
           </div>
+        </div>
+      </section>
 
-          {/* Content */}
-          <div className="space-y-2">
-            <Label htmlFor="content">Content</Label>
-            <RichTextEditor
-              value={content || ''}
-              onChange={(html) => setValue('content', html, { shouldValidate: true, shouldDirty: true })}
-              placeholder="Write your notes here..."
-            />
-            {errors.content && (
-              <p className="text-sm text-destructive">{errors.content.message}</p>
-            )}
+      <div className="-mx-6 space-y-2 md:mx-0">
+        <RichTextEditor
+          noteLayout
+          value={content || ''}
+          onChange={(html) => setValue('content', html, { shouldValidate: true, shouldDirty: true })}
+          placeholder="Write your notes here..."
+        />
+        {errors.content && (
+          <p role="alert" className="px-3 text-sm text-destructive">{errors.content.message}</p>
+        )}
 
-            {/* Detected verses */}
-            {detectedVerses.length > 0 && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <span>Detected verses:</span>
-                {detectedVerses.map((ref) => (
-                  <button
-                    key={ref}
-                    type="button"
-                    onClick={() => setValue('verse_refs', [...verseRefs, ref], { shouldDirty: true, shouldValidate: true })}
-                    className="text-primary hover:underline cursor-pointer"
-                  >
-                    {ref}
-                  </button>
-                ))}
-                <span className="text-xs">(click to add)</span>
-              </div>
-            )}
+        {/* Detected verses */}
+        {detectedVerses.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 px-3 text-sm text-muted-foreground">
+            <span>Detected verses:</span>
+            {detectedVerses.map((ref) => (
+              <button
+                key={ref}
+                type="button"
+                onClick={() => setValue('verse_refs', [...verseRefs, ref], { shouldDirty: true, shouldValidate: true })}
+                className="text-primary hover:underline cursor-pointer"
+              >
+                {ref}
+              </button>
+            ))}
+            <span className="text-xs">(click to add)</span>
           </div>
-        </CardContent>
-      </Card>
+        )}
+      </div>
 
       {/* Actions */}
       <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-background pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:static">

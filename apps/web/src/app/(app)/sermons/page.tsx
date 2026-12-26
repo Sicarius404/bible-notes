@@ -158,7 +158,7 @@ export default function SermonsPage() {
       </nav>
 
       <div className="md:hidden">
-        <MobileSearchBar alwaysOpen onSearchChange={handleMobileSearch} onFilterChange={handleMobileFilter}
+        <MobileSearchBar onSearchChange={handleMobileSearch} onFilterChange={handleMobileFilter}
           filterConfig={filterConfig} placeholder="Search sermons..." />
       </div>
       {/* Filters */}

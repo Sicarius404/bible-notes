@@ -42,7 +42,9 @@ export default function BibleGatewayRefTagger() {
 
   const tagVerses = useCallback(() => {
     const bgLinks = window.BGLinks
-    if (!bgLinks) return
+    // linkVerses rewrites text nodes throughout document.body, including
+    // ProseMirror selections and React-managed verse chips. Resume on exit.
+    if (!bgLinks || document.querySelector('[data-note-editor], [data-rich-editor]')) return
 
     bgLinks.version = 'NIV'
     bgLinks.clickTooltip = false

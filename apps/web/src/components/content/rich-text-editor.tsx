@@ -27,6 +27,7 @@ interface RichTextEditorProps {
   onChange: (html: string) => void
   placeholder?: string
   className?: string
+  noteLayout?: boolean
   focused?: boolean
   disabled?: boolean
 }
@@ -36,6 +37,7 @@ export default function RichTextEditor({
   onChange,
   placeholder = 'Write something...',
   className = '',
+  noteLayout = false,
   focused = false,
   disabled = false,
 }: RichTextEditorProps) {
@@ -46,7 +48,7 @@ export default function RichTextEditor({
     content: value,
     immediatelyRender: false,
     onUpdate: ({ editor }) => {
-      onChange(focused && editor.isEmpty ? '' : editor.getHTML())
+      onChange((focused || noteLayout) && editor.isEmpty ? '' : editor.getHTML())
     },
     editorProps: {
       attributes: (state) => ({
@@ -59,8 +61,12 @@ export default function RichTextEditor({
             state.doc.firstChild?.type.name === 'paragraph' &&
             state.doc.firstChild.content.size === 0
         ),
-        class: focused
-          ? 'rich-content min-h-[max(320px,calc(100dvh_-_19rem))] w-full bg-transparent px-4 py-4 text-base sm:text-sm focus-visible:outline-none [&[data-empty=true]]:before:pointer-events-none [&[data-empty=true]]:before:float-left [&[data-empty=true]]:before:h-0 [&[data-empty=true]]:before:text-muted-foreground [&[data-empty=true]]:before:content-[attr(data-placeholder)]'
+        class: focused || noteLayout
+          ? `rich-content w-full bg-transparent py-4 text-base focus-visible:outline-none [&[data-empty=true]]:before:pointer-events-none [&[data-empty=true]]:before:float-left [&[data-empty=true]]:before:h-0 [&[data-empty=true]]:before:text-muted-foreground [&[data-empty=true]]:before:content-[attr(data-placeholder)] ${
+              noteLayout
+                ? 'min-h-[max(320px,calc(100dvh_-_17rem))] px-3 md:px-4'
+                : 'min-h-[max(320px,calc(100dvh_-_19rem))] px-4 sm:text-sm'
+            }`
           : 'rich-content min-h-[200px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
       }),
     },
@@ -86,14 +92,17 @@ export default function RichTextEditor({
 
   return (
     <div
+      data-rich-editor
       inert={disabled}
       aria-busy={disabled}
       className={`border rounded-md focus-within:ring-1 focus-within:ring-primary focus-within:border-primary transition-all duration-200 bg-card/40 ${className}`}
     >
       <div
+        role="group"
+        aria-label="Text formatting"
         className={
-          focused
-            ? 'sticky top-[calc(env(safe-area-inset-top)+8.8125rem)] z-10 md:top-[4.3125rem] flex flex-nowrap items-center gap-1 overflow-x-auto border-b bg-background p-2 [&>button]:h-11 [&>button]:min-w-11 [&>button]:shrink-0 [&>div]:shrink-0'
+          focused || noteLayout
+            ? `sticky ${noteLayout ? 'top-[calc(env(safe-area-inset-top)+4.3125rem)] md:top-0' : 'top-[calc(env(safe-area-inset-top)+8.8125rem)] md:top-[4.3125rem]'} z-10 flex flex-nowrap items-center gap-1 overflow-x-auto border-b bg-background p-2 [&>button]:h-11 [&>button]:min-w-11 [&>button]:shrink-0 [&>div]:shrink-0`
             : 'flex flex-wrap items-center gap-1 p-2 border-b bg-muted/50'
         }
         onMouseDown={(event) => {

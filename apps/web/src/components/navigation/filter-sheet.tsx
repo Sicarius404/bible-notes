@@ -1,5 +1,6 @@
 'use client'
 
+import { useRef } from 'react'
 import {
   Sheet,
   SheetContent,
@@ -42,6 +43,7 @@ export default function FilterSheet({
   onChange,
   title = 'Filters',
 }: FilterSheetProps) {
+  const heading = useRef<HTMLHeadingElement>(null)
   const handleChange = (key: string, value: string) => {
     onChange({ ...values, [key]: value })
   }
@@ -58,9 +60,17 @@ export default function FilterSheet({
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="bottom" className="h-auto max-h-[80vh]">
+      <SheetContent
+        side="bottom"
+        aria-describedby={undefined}
+        className="h-auto max-h-[80dvh] [&_input]:text-base"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          heading.current?.focus()
+        }}
+      >
         <SheetHeader className="mb-4">
-          <SheetTitle>{title}</SheetTitle>
+          <SheetTitle ref={heading} tabIndex={-1}>{title}</SheetTitle>
         </SheetHeader>
         <div className="space-y-4 overflow-y-auto pb-4">
           {filters.map((filter) => (

@@ -117,14 +117,6 @@ export default function BibleNotesPage() {
           <p className="text-muted-foreground">Your personal Bible study notes</p>
         </div>
         <div className="flex items-center justify-between gap-2 md:justify-end">
-          <div className="md:hidden">
-            <MobileSearchBar
-              onSearchChange={handleSearchChange}
-              onFilterChange={handleFilterChange}
-              filterConfig={filterConfig}
-              placeholder="Search notes..."
-            />
-          </div>
           <Button asChild>
             <Link href="/bible-notes/new#new">
               <Plus className="h-4 w-4 mr-2" />
@@ -132,6 +124,15 @@ export default function BibleNotesPage() {
             </Link>
           </Button>
         </div>
+      </div>
+
+      <div className="md:hidden">
+        <MobileSearchBar
+          onSearchChange={handleSearchChange}
+          onFilterChange={handleFilterChange}
+          filterConfig={filterConfig}
+          placeholder="Search notes..."
+        />
       </div>
 
       <p role="status" className="text-sm text-muted-foreground">

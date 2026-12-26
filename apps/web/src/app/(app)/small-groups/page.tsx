@@ -91,14 +91,6 @@ export default function SmallGroupsPage() {
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-semibold">Small Groups</h2>
         <div className="flex items-center gap-2">
-          <div className="md:hidden">
-            <MobileSearchBar
-              onSearchChange={handleMobileSearch}
-              onFilterChange={handleMobileFilter}
-              filterConfig={filterConfig}
-              placeholder="Search notes..."
-            />
-          </div>
           <Button asChild>
             <Link href="/small-groups/new">
               <Plus className="h-4 w-4 mr-1" />
@@ -106,6 +98,15 @@ export default function SmallGroupsPage() {
             </Link>
           </Button>
         </div>
+      </div>
+
+      <div className="md:hidden">
+        <MobileSearchBar
+          onSearchChange={handleMobileSearch}
+          onFilterChange={handleMobileFilter}
+          filterConfig={filterConfig}
+          placeholder="Search notes..."
+        />
       </div>
 
       {/* Filters */}

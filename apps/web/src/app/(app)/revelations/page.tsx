@@ -85,14 +85,15 @@ export default function RevelationsPage() {
           <h2 className="text-2xl font-semibold">Revelations</h2>
           <p className="text-muted-foreground">Quick thoughts and spiritual insights</p>
         </div>
-        <div className="md:hidden">
-          <MobileSearchBar
-            onSearchChange={handleMobileSearch}
-            onFilterChange={handleMobileFilter}
-            filterConfig={filterConfig}
-            placeholder="Search revelations..."
-          />
-        </div>
+      </div>
+
+      <div className="md:hidden">
+        <MobileSearchBar
+          onSearchChange={handleMobileSearch}
+          onFilterChange={handleMobileFilter}
+          filterConfig={filterConfig}
+          placeholder="Search revelations..."
+        />
       </div>
 
       <QuickJot />
