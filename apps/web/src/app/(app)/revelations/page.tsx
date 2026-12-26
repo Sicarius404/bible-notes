@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from '@/components/navigation/offline-link'
 import CollectionRecovery from '@/components/forms/collection-recovery'
 import { useCollectionList } from '@/hooks/use-offline-collection'
@@ -87,6 +87,8 @@ export default function RevelationsPage() {
         </div>
       </div>
 
+      <QuickJot />
+
       <div className="md:hidden">
         <MobileSearchBar
           onSearchChange={handleMobileSearch}
@@ -95,8 +97,6 @@ export default function RevelationsPage() {
           placeholder="Search revelations..."
         />
       </div>
-
-      <QuickJot />
 
       {/* Filters */}
       <div className="hidden md:block">
@@ -246,11 +246,27 @@ export default function RevelationsPage() {
 
 function QuickJot() {
   const editor = useCollectionWork('revelations', 'new')
+  const input = useRef<HTMLInputElement>(null)
+  // Use a fragment so installed shortcuts share the cached Revelations page.
+  useEffect(() => {
+    if (editor.isPending) return
+    function focusQuickJot() {
+      if (window.location.hash !== '#quick-jot') return
+      input.current?.focus({ preventScroll: true })
+      input.current?.scrollIntoView({ block: 'start' })
+    }
+    focusQuickJot()
+    window.addEventListener('hashchange', focusQuickJot)
+    return () => window.removeEventListener('hashchange', focusQuickJot)
+  }, [editor.isPending])
   if (editor.isPending) return null
-  return <QuickJotInput key={editor.work?.saved?.updated_at ?? 'initial'} editor={editor} />
+  return <QuickJotInput inputRef={input} key={editor.work?.saved?.updated_at ?? 'initial'} editor={editor} />
 }
 
-function QuickJotInput({ editor }: { editor: ReturnType<typeof useCollectionWork> }) {
+function QuickJotInput({ editor, inputRef }: {
+  editor: ReturnType<typeof useCollectionWork>
+  inputRef: React.Ref<HTMLInputElement>
+}) {
   const { work, persist } = editor
   const [content, setContent] = useState(work?.draft?.values.content ?? work?.next?.values.content ?? work?.queued?.values.content ?? '')
   const [error, setError] = useState(false)
@@ -266,11 +282,11 @@ function QuickJotInput({ editor }: { editor: ReturnType<typeof useCollectionWork
         () => { setError(false); setContent((current) => current === submitted ? '' : current) }, () => setError(true),
       ).finally(() => setSaving(false))
     }}>
-      <Input placeholder="Jot down a revelation..." aria-label="Jot down a revelation" value={content}
+      <Input ref={inputRef} id="quick-jot" placeholder="Jot down a revelation..." aria-label="Jot down a revelation" value={content}
         onChange={(event) => {
           setContent(event.target.value)
           void persist(values(event.target.value), null, 'draft').catch(() => setError(true))
-        }} className="flex-1" />
+        }} className="min-w-0 flex-1 scroll-mt-[calc(env(safe-area-inset-top)+6rem)] text-base" />
       <Button type="submit" disabled={saving || !content.trim()}><Plus className="mr-2 h-4 w-4" />Add</Button>
     </form>
     {error && <p role="alert" className="text-sm text-destructive">Couldn’t store this revelation on the device.</p>}

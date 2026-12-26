@@ -36,6 +36,9 @@ test('both install manifests match the page metadata and refer to valid icon ass
     assert.equal(manifest.id, '/')
     assert.equal(manifest.start_url, '/')
     assert.equal(manifest.scope, '/')
+    const shortcut = manifest.shortcuts.find((item: { name: string }) => item.name === 'New Revelation')
+    assert.equal(shortcut.url, '/revelations#quick-jot')
+    assert.equal(shortcut.icons[0].src, brand.icon192)
     assert.ok(manifest.icons.some((icon: { purpose?: string }) => icon.purpose === 'maskable'))
     for (const path of [brand.icon192, brand.icon512, brand.iconSvg]) {
       assert.ok(manifest.icons.some((icon: { src: string }) => icon.src === path))

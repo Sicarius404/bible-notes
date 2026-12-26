@@ -96,11 +96,11 @@ export default function HomePage() {
             </CardContent>
           </Card>
         </Link>
-        <Link href="/revelations" className="group">
+        <Link href="/revelations#quick-jot" className="group">
           <Card className="hover:border-primary/50 transition-colors cursor-pointer">
             <CardContent className="p-4 flex flex-col items-center gap-2 text-center">
               <Lightbulb className="h-6 w-6 text-primary" />
-              <span className="text-sm font-medium">Revelation</span>
+              <span className="text-sm font-medium">New Revelation</span>
             </CardContent>
           </Card>
         </Link>

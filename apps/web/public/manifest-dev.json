@@ -9,6 +9,15 @@
   "background_color": "#f8fafc",
   "theme_color": "#166534",
   "orientation": "portrait-primary",
+  "shortcuts": [
+    {
+      "name": "New Revelation",
+      "short_name": "New Revelation",
+      "description": "Jot down a thought in Revelations",
+      "url": "/revelations#quick-jot",
+      "icons": [{ "src": "/icons/dev-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     {
       "src": "/icons/dev-icon-192.png",
